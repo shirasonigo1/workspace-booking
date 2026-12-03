@@ -49,7 +49,7 @@ Base path: `/api/v1`. All request and response bodies are defined as Zod schemas
 |---|---|---|
 | GET | `/locations` | Locations that have at least one resource the user can book |
 | GET | `/resource-types` | Types with `bookingMode` and `attributeSchema` |
-| GET | `/resources` | `?typeId&locationId&minCapacity&q&attr.<key>=<value>` → bookable resources only (D21) |
+| GET | `/resources` | `?typeId&locationId&minCapacity&q&attr.<key>=<value>` → bookable resources only (D21), max 200, sorted by name. `attr.*` needs `typeId`; values are typed by that type's schema (unknown key, bad number or boolean → 400). A boolean `false` also matches resources where the field is unset. |
 | GET | `/resources/:id` | Detail, including price and applicable rules summary |
 | GET | `/resources/:id/availability` | `?from&to` → `{ busy: [{start,end,kind:'booking'\|'external'\|'closed'}], freeQuantity? }`, max 31-day window |
 | POST | `/availability/search` | `{ typeId, locationId?, start, end, quantity?, minCapacity?, attributes? }` → resources free for the whole interval, sorted by fit. Optional `alternatives: true` returns nearby times / similar resources. |
@@ -59,7 +59,7 @@ Base path: `/api/v1`. All request and response bodies are defined as Zod schemas
 | Method | Path | Description |
 |---|---|---|
 | POST | `/booking-requests/preview` | Body = `BookingDraft`. Returns per-item `{ available, conflicts[], policy: {outcome, reasons[], approvals[]}, price }` plus `budgetImpact`. Read-only. |
-| POST | `/booking-requests` | Body = `BookingDraft`. Creates request and items atomically (D5). `201` → `BookingRequest`. Errors: 409 / 422 as above. |
+| POST | `/booking-requests` | Body = `BookingDraft`. Creates request and items atomically (D5). `201` → `BookingRequest`. Errors: 409 / 422 as above. With `override: true` (**org_admin only**, D2) overlapping bookings are bumped instead of returning 409. The response lists `bumpedItemIds`. Non-admins get 403. |
 | GET | `/booking-requests` | Own requests. `?scope=upcoming\|pending\|past&cursor` |
 | GET | `/booking-requests/:id` | Own, or any for admins |
 | PATCH | `/booking-items/:id` | `{ ifVersion, startsAt?, endsAt?, quantity? }`. Re-runs policy (D9). Returns the updated item, or a new pending replacement item. |
@@ -72,6 +72,7 @@ BookingDraft = {
   title: string,
   budgetId?: uuid,            // defaults to the user's primary group budget for the period
   notes?: string,
+  override?: boolean,         // org_admin only: bump overlapping bookings (D2)
   items: Array<{
     resourceId: uuid,
     startsAt: isoDateTime,
@@ -88,16 +89,16 @@ BookingItem = { id, resourceId, resource: ResourceSummary, startsAt, endsAt, tim
 
 | Method | Path | Role | Description |
 |---|---|---|---|
-| GET | `/approvals` | approver | Tasks for groups the user belongs to. `?status=pending` Includes item, requester, price, reasons, budget impact. |
-| POST | `/approvals/:id/approve` | approver | `{ comment? }`. 409 `INVALID_STATE` if already decided or expired. 403 if the approver is the requester. |
-| POST | `/approvals/:id/reject` | approver | `{ comment }` (required) |
+| GET | `/approvals` | org_admin | The organisation's approval queue (D6). `?status=pending` Includes item, requester, price, reasons, budget impact. |
+| POST | `/approvals/:id/approve` | org_admin | `{ comment? }`. 409 `INVALID_STATE` if already decided or expired. 403 if the admin is the requester. |
+| POST | `/approvals/:id/reject` | org_admin | `{ comment }` (required) |
 
 ## 6. Budgets
 
 | Method | Path | Role | Description |
 |---|---|---|---|
 | GET | `/budgets/:id` | member of group, or org_admin | Balance breakdown |
-| GET | `/budgets/:id/ledger` | org_admin, budget approver | Paginated ledger entries |
+| GET | `/budgets/:id/ledger` | org_admin | Paginated ledger entries |
 
 ## 7. Assistant (see AI_DESIGN.md)
 

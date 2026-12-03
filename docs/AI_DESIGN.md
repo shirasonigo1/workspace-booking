@@ -36,7 +36,7 @@ flowchart TB
 - **We keep the conversation state ourselves** (`assistant_messages`) and send recent turns each call, with `store: false`. This gives us control of retention (D25), audit and portability. Server-side state (`previous_response_id` / Conversations) is a possible optimisation and would need its own ADR, because it moves transcript retention to the provider.
 - **Context window policy:** last 12 turns verbatim. Older turns are replaced by the open proposal and a one-line summary. Tool outputs from older turns are dropped.
 - **Parallel tool calls** are allowed for read-only tools.
-- **Limits:** 6 tool rounds per turn, 30 s total timeout, per-user rate limit (default 20 turns per 10 min), and a per-organisation monthly token budget alert.
+- **Limits:** 6 tool rounds per turn, 30 s total timeout (well inside Vercel's 300 s function limit), per-user rate limit stored in Postgres (default 20 turns per 10 min), and a per-organisation monthly token budget alert.
 - **Model** is configured via `OPENAI_MODEL`, with reasoning effort configurable where the model supports it (§9).
 
 ## 3. System instructions (outline)
@@ -114,7 +114,7 @@ AssistantBlock =
 | Hallucinated booking confirmation | Model text can't create a booking. The UI shows booking state only from API data. The prompt forbids "booked" wording. Eval checks the wording. |
 | Hallucinated numbers | Hydration renders prices and balances from services. |
 | Cost/abuse | Rate limits, round cap, token logging, org monthly budget alert. |
-| PII in provider logs | Send only needed fields (display names, not emails). `store: false`. Data residency per D25. |
+| PII in provider logs | Send only needed fields (display names, not emails). `store: false`. Data residency and retention are not implemented in this version (D25). |
 | Secrets | `OPENAI_API_KEY` only in API env and never in logs. The web app never calls OpenAI. |
 
 ## 8. Evaluation

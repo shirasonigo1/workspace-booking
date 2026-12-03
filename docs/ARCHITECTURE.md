@@ -17,12 +17,12 @@ Related: [DATABASE](DATABASE.md) · [API](API.md) · [AI_DESIGN](AI_DESIGN.md) �
 flowchart LR
   emp([Employee]) --> web
   adm([Administrator]) --> web
-  web["Web app<br/>React + Vite<br/>(Netlify)"] -- "HTTPS JSON<br/>Bearer JWT" --> api
+  web["Web app<br/>React + Vite<br/>(Netlify, /api proxied)"] -- "HTTPS JSON<br/>Bearer JWT" --> api
   web -- login --> auth["Supabase Auth"]
-  api["API<br/>Express modular monolith<br/>(container)"] --> db[("PostgreSQL")]
+  api["API<br/>Express modular monolith<br/>(Vercel Function)"] --> db[("Supabase Postgres<br/>(pooler, transaction mode)")]
   api -- "verify JWT (JWKS)" --> auth
   api -- "Responses API" --> openai["OpenAI"]
-  api -- "push events / read busy" --> cal["Google Calendar<br/>(later: Microsoft 365)"]
+  api -- "push events / read busy" --> cal["Google Calendar<br/>(MVP: mock adapter, D16)"]
   cal -- "change notifications" --> api
   api --> mail["Email provider"]
 ```
@@ -164,17 +164,18 @@ sequenceDiagram
 ```mermaid
 flowchart LR
   tx["Booking transaction"] -- "same COMMIT" --> ob[("outbox_events")]
-  ob --> wk["Outbox worker<br/>(in-process, SKIP LOCKED polling)"]
-  wk -- "upsert/delete event<br/>idempotent by booking item id" --> prov["Provider adapter<br/>(Google)"]
+  ob --> wk["Outbox drain<br/>(after commit via waitUntil,<br/>+ daily job; SKIP LOCKED)"]
+  wk -- "upsert/delete event<br/>idempotent by booking item id" --> prov["Provider adapter<br/>(mock Google in MVP)"]
   wk -- "failure → backoff, attempts++" --> ob
-  prov -- "webhook / periodic poll" --> imp["Busy importer"]
+  prov -- "on-demand when stale<br/>(webhook with real Google)" --> imp["Busy importer"]
   imp --> bb[("external_busy_blocks")]
   bb --> avail["Availability + conflict check"]
 ```
 
 - Outbound: at-least-once delivery. External events carry our item id (private extended property), so a retry upserts instead of duplicating.
 - Inbound: busy blocks from linked calendars (events not created by us) are imported. Availability treats them as busy. Because they live in another table, the exclusion constraint can't cover them, so the booking service re-checks them inside the transaction. A block imported after a booking was confirmed creates a **sync conflict** that the admin sees in Integrations. We never auto-cancel.
-- Reconciliation job: nightly full compare per linked calendar.
+- Reconciliation: part of the daily job (ADR-0015).
+- **Mock Google adapter (D16, D18):** implements the same provider interface. It stores events in `mock_calendar_events`, adds the requester as an attendee (the "invite"), lets admins create external events to simulate outside meetings, and can inject failures to exercise retries. The real Google adapter replaces it without touching booking code.
 
 ## 6. Cross-cutting concerns
 
@@ -185,37 +186,40 @@ flowchart LR
 | Tenant isolation | `org_id` on every tenant row; composite FKs `(org_id, x_id)`; repositories require `orgId`; cross-tenant tests per module. RLS deferred. (ADR-0005) |
 | Transactions | Prisma interactive transactions; READ COMMITTED + explicit row locks + DB constraints; exclusion violation `23P01` → 409. |
 | Idempotency | `Idempotency-Key` header on POSTs that create bookings/decisions; stored per (org, user, key) for 24 h. |
+| Rate limiting | Counters in Postgres (serverless instances share no memory). |
 | Time | All timestamps `timestamptz` UTC; resources/locations carry IANA timezone; a `Clock` port is injected so tests control "now". |
 | Money | Integer minor units + org currency; no floats. |
 | Errors | Typed `AppError(code, httpStatus, details)`; one error envelope (see API.md). |
 | Logging | Structured JSON (pino) with requestId, orgId, userId; no tokens, no prompt bodies at info level. |
-| Background work | In-process scheduler: outbox worker, hold-expiry sweeper, busy import, transcript retention. Single-instance safe via `FOR UPDATE SKIP LOCKED`. |
+| Background work | No always-on worker (Vercel Hobby, ADR-0014/0015). Holds expire lazily inside booking transactions. Outbox is drained after commit with `waitUntil`. A daily cron (`CRON_SECRET`-protected) retries and tidies. Everything is safe to run concurrently via `FOR UPDATE SKIP LOCKED`. |
 | Configuration | Env vars validated by Zod at startup; fail fast. |
 | Observability | `/healthz`, `/readyz`; request metrics logged; OpenAI token usage logged per turn. |
 
-## 7. Deployment (ADR-0012)
+## 7. Deployment (ADR-0014)
 
 ```mermaid
 flowchart LR
   gh["GitHub<br/>main branch + PRs"] -- "CI: lint, typecheck, test, build" --> gh
   gh -- "build web" --> net["Netlify<br/>static SPA + /api proxy redirect"]
-  gh -- "build image" --> reg["Container registry"]
-  reg --> host["Container host<br/>(D23: undecided)"]
-  host --> pg[("Managed Postgres 16+")]
+  gh -- "deploy api" --> ver["Vercel (Hobby)<br/>Express as one function<br/>+ daily cron"]
+  net -- "/api/* proxy" --> ver
+  ver -- "pooler :6543, wb_app" --> pg[("Supabase Postgres")]
+  dev["Developer / CI"] -- "prisma migrate deploy<br/>(direct connection, owner)" --> pg
 ```
 
-- **Local:** `docker compose up` starts Postgres and the API; the web app runs with Vite dev server (or in compose).
+- **Local:** Docker (OrbStack) runs Postgres. `npm run dev` runs the API (Express server) and Vite. `docker compose --profile full up` runs the API image too, as a portable fallback.
 - **Environments:** local → staging → production. Migrations run as a release step (`prisma migrate deploy`) before the new API version receives traffic.
-- **Netlify:** SPA fallback redirect; `/api/*` proxied to the API origin so the browser makes same-origin requests (avoids CORS in production).
+- **Netlify:** SPA fallback redirect; `/api/*` proxied to the Vercel API URL so the browser makes same-origin requests (no CORS).
+- **Vercel:** the API entry exports the Express app. Put the function region next to the Supabase region.
 
 ## 8. Technology choices (summary)
 
-Versions checked on npm on 2026-12-03. Pin exact versions at M0.
+Versions checked on npm on 2026-12-03 and pinned exactly in M0.
 
 | Area | Choice | Note |
 |---|---|---|
 | Runtime | Node.js 24 LTS | Installed locally: v24.21.0 |
-| Language | TypeScript | npm `latest` is 7.0.x. Confirm ecosystem compatibility (eslint, vite) at M0, else pin previous major. |
+| Language | TypeScript 6.0.3 | 7.0 not yet supported by typescript-eslint (ADR-0001) |
 | API | Express 5 | |
 | ORM | Prisma 7.x (`@prisma/client` 7.10.1) + `@prisma/adapter-pg` | `prisma` CLI `latest` tag currently points at an 8.0 RC; pin CLI and client to the same 7.x. Raw SQL migrations for exclusion constraints. (ADR-0003) |
 | Validation / contracts | Zod 4 | |
@@ -223,5 +227,6 @@ Versions checked on npm on 2026-12-03. Pin exact versions at M0.
 | UI | Tailwind CSS 4, shadcn/ui | |
 | Auth | Supabase Auth + `jose` for JWKS verification | |
 | LLM | OpenAI Responses API via `openai` SDK | Model chosen at M5 (see AI_DESIGN §9) |
-| Jobs | Postgres outbox + in-process worker | pg-boss considered; hand-rolled poller is ~100 lines and enough |
+| Jobs | Postgres outbox drained after commit (`waitUntil`) + daily Vercel cron | ADR-0015 |
+| Hosting | Netlify (web), Vercel Hobby (API), Supabase (Postgres + Auth) | ADR-0014 |
 | Tests | Vitest, Supertest, Testcontainers or compose Postgres, Playwright (E2E, from M2) | |

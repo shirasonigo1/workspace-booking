@@ -1,6 +1,6 @@
 # ADR-0004: Supabase Auth for identity, app-owned authorisation
 
-**Status:** Proposed · 2026-12-03 (product decision D22 pending)
+**Status:** Accepted · 2026-12-03 (D22: Supabase Auth, no SSO)
 
 ## Context
 We need secure login without building password handling. Authorisation (roles, groups, grants) is core business logic and must be testable and portable.
@@ -14,7 +14,7 @@ We need secure login without building password handling. Authorisation (roles, g
 
 ## Consequences
 - Swapping the identity provider later (e.g. to an enterprise IdP) only changes the token verifier and the login page.
-- User provisioning: an admin invites a user (our DB). On first login the subject is linked by verified email.
+- User provisioning: an admin invites a user (our DB). On first login the subject is linked by email. This is safe only while Supabase "Confirm email" is enabled, a setup requirement in docs/ENVIRONMENT.md. An email invited in more than one organisation is refused rather than guessed.
 - Local development needs a Supabase project or the Supabase CLI. Tests use a local key pair and JWKS.
 
 ## Alternatives

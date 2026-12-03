@@ -28,7 +28,6 @@ erDiagram
   LOCATION ||--o{ RESOURCE : hosts
   USER_GROUP ||--o{ ACCESS_GRANT : receives
   RESOURCE_TYPE ||--o{ BOOKING_RULE : scopes
-  USER_GROUP ||--o{ APPROVAL_RULE : approves_for
   USER ||--o{ BOOKING_REQUEST : submits
   BOOKING_REQUEST ||--|{ BOOKING_ITEM : contains
   RESOURCE ||--o{ BOOKING_ITEM : booked_as
@@ -56,7 +55,7 @@ erDiagram
 |---|---|---|
 | `organizations` | name, slug, timezone (IANA), currency (ISO 4217), budget_period (`monthly`/`quarterly`/`annual`), hold_hours (default 48), settings jsonb | slug unique. Not tenant-scoped itself (`id` is the org id). |
 | `users` | auth_subject, email citext, display_name, status (`invited`/`active`/`deactivated`), primary_group_id null | unique (auth_subject); unique (org_id, email) |
-| `user_roles` | user_id, role (`employee`/`approver`/`resource_admin`/`org_admin`) | PK (org_id, user_id, role) |
+| `user_roles` | user_id, role (`employee`/`resource_admin`/`org_admin`). `approver` is removed in M1 per D6. | PK (org_id, user_id, role) |
 | `groups` | name, description | unique (org_id, name) |
 | `group_members` | group_id, user_id | PK (org_id, group_id, user_id) |
 
@@ -68,7 +67,7 @@ erDiagram
 |---|---|---|
 | `locations` | name, address, timezone | unique (org_id, name) |
 | `resource_types` | key, name, booking_mode (`exclusive`/`pooled`/`order`), attribute_schema jsonb (field list: key, label, type, required, options), icon | unique (org_id, key) |
-| `resources` | resource_type_id, location_id null, name, description, attributes jsonb, capacity int null, quantity int (default 1; >1 only for pooled), timezone null (falls back to location, then org), buffer_before_min, buffer_after_min, price_model (`free`/`per_booking`/`per_hour`/`per_unit`), unit_price_minor, status (`active`/`inactive`) | quantity ≥ 1; buffers ≥ 0; unit_price_minor ≥ 0; `attributes` validated by the app against the type's `attribute_schema` |
+| `resources` | resource_type_id, location_id null, name, description, attributes jsonb, capacity int null, quantity int (default 1; >1 only for pooled), timezone null (falls back to location, then org), price_model (`free`/`per_booking`/`per_hour`/`per_unit`), unit_price_minor, status (`active`/`inactive`) | quantity ≥ 1; unit_price_minor ≥ 0; `attributes` validated by the app against the type's `attribute_schema` |
 
 ### 3.3 Policy configuration
 
@@ -76,14 +75,14 @@ erDiagram
 |---|---|---|
 | `access_grants` | group_id, scope (resource_type_id \| location_id \| resource_id) | Allow-only (D19). A user may book a resource if any of their groups holds a grant matching the resource, its type or its location. |
 | `booking_rules` | scope, min_lead_minutes, max_lead_days, min_duration_min, max_duration_min, opening_hours jsonb (per weekday), max_active_per_user, enforcement (`hard`/`soft`) | Hard rules deny. Soft rules produce `outside_policy`, which can trigger approval (D7). Where several rules apply, the most specific scope wins per field. |
-| `approval_rules` | scope, trigger (`always`/`cost_over`/`over_budget`/`outside_policy`), threshold_minor null, approver_group_id, priority | `cost_over` requires a threshold. |
+| `approval_rules` | scope, trigger (`always`/`cost_over`/`over_budget`/`outside_policy`), threshold_minor null, priority | `cost_over` requires a threshold. Approvals go to org admins (D6). No approver group in this version. Rooms have no rule by default, so they confirm instantly when free (D1). |
 
 ### 3.4 Booking
 
 | Table | Columns | Constraints |
 |---|---|---|
 | `booking_requests` | requester_id, budget_id null, title, notes, source (`manual`/`assistant`), idempotency_key | unique (org_id, requester_id, idempotency_key) |
-| `booking_items` | request_id, resource_id, booking_mode (copied from type at creation), starts_at, ends_at, **blocked_period tstzrange** (starts−buffer_before, ends+buffer_after), quantity, status, price_minor, hold_expires_at null, replaces_item_id null, cancelled_at, cancel_reason, version | see below |
+| `booking_items` | request_id, resource_id, booking_mode (copied from type at creation), starts_at, ends_at, **period tstzrange** `[starts_at, ends_at)` (no buffers, D3), quantity, status, price_minor, hold_expires_at null, replaces_item_id null, cancelled_at, cancel_reason, version | see below |
 
 **Integrity constraints on `booking_items`:**
 
@@ -97,11 +96,12 @@ ALTER TABLE booking_items ADD CONSTRAINT booking_items_no_overlap
   EXCLUDE USING gist (
     org_id WITH =,
     resource_id WITH =,
-    blocked_period WITH &&
+    period WITH &&
   ) WHERE (booking_mode = 'exclusive' AND status IN ('pending_approval','confirmed'));
 ```
 
-- `blocked_period` is computed by the service and verified by a `CHECK`. A generated column is avoided so that buffer changes on the resource don't rewrite history.
+- `period` is a generated column, `tstzrange(starts_at, ends_at, '[)')`, so back-to-back bookings (10:00–11:00 and 11:00–12:00) don't overlap.
+- **Bumping (D2):** an org admin's booking with `override: true` first cancels the overlapping holding items (`cancel_reason = 'bumped'`, budget released, owner notified), then inserts, all in one transaction. A non-admin override is refused with 403.
 - **Pooled resources:** in the transaction, `SELECT … FROM resources WHERE id = $1 FOR UPDATE`, then sum `quantity` over overlapping holding items. Reject if the sum plus the new quantity is greater than `resources.quantity`.
 - **Order resources** (catering): no overlap check. Enforces lead time and an optional per-day capacity from `attributes`.
 - **External busy blocks:** checked inside the same transaction after taking the resource row lock (§5).
@@ -114,9 +114,9 @@ stateDiagram-v2
   [*] --> pending_approval: approval required (holds slot, D1)
   pending_approval --> confirmed: approved
   pending_approval --> rejected: rejected
-  pending_approval --> expired: hold_expires_at passed
+  pending_approval --> expired: hold_expires_at passed (lazy, see below)
   pending_approval --> cancelled: requester cancels
-  confirmed --> cancelled: requester/admin cancels
+  confirmed --> cancelled: requester/admin cancels, or admin bump (D2)
   rejected --> [*]
   expired --> [*]
   cancelled --> [*]
@@ -126,12 +126,13 @@ stateDiagram-v2
 - `completed` isn't stored. A booking counts as "past" when `ends_at < now()`.
 - **Modification (D9):** the old item is updated in place when the new time can be confirmed directly. If the change needs approval, a new `pending_approval` item is created with `replaces_item_id` and the old item stays `confirmed` until the new one is approved. On approval the old one becomes `cancelled`.
 - A request's status is derived from its items and isn't stored.
+- **Hold expiry is lazy (ADR-0015).** The Vercel Hobby plan allows only daily scheduled jobs, so correctness can't depend on a sweeper. Every booking transaction first runs `UPDATE booking_items SET status='expired' … WHERE resource_id = ANY($ids) AND status='pending_approval' AND hold_expires_at <= now()`, releasing their reservations, before inserting. Reads treat `pending_approval` past `hold_expires_at` as expired. A daily job tidies the rest and sends expiry notifications.
 
 ### 3.5 Approvals
 
 | Table | Columns | Constraints |
 |---|---|---|
-| `approval_tasks` | booking_item_id, approval_rule_id, trigger, approver_group_id, status (`pending`/`approved`/`rejected`/`expired`/`cancelled`), decided_by null, decided_at, comment, due_at | one `pending` task per (item, rule) via partial unique index; `decided_by` ≠ item requester (checked in service) |
+| `approval_tasks` | booking_item_id, approval_rule_id, trigger, status (`pending`/`approved`/`rejected`/`expired`/`cancelled`), decided_by null, decided_at, comment, due_at | one `pending` task per (item, rule) via partial unique index; `decided_by` ≠ item requester (checked in service) |
 
 An item becomes `confirmed` only when **all** its pending tasks are approved. Any single rejection rejects the item.
 
@@ -139,7 +140,7 @@ An item becomes `confirmed` only when **all** its pending tasks are approved. An
 
 | Table | Columns | Constraints |
 |---|---|---|
-| `budgets` | group_id, period_start date, period_end date, approver_group_id null, version | unique (org_id, group_id, period_start); period_end > period_start |
+| `budgets` | group_id, period_start date, period_end date, version | unique (org_id, group_id, period_start); period_end > period_start |
 | `budget_ledger` | budget_id, booking_item_id null, kind, amount_minor (> 0), created_by, actor_kind, memo | append-only: the app role is granted no UPDATE or DELETE |
 
 Ledger kinds and their effect:
@@ -168,13 +169,14 @@ Ledger kinds and their effect:
 | `resource_calendar_links` | resource_id, connection_id, external_calendar_id, sync_token, last_synced_at, status | unique (org_id, resource_id) |
 | `external_busy_blocks` | resource_id, link_id, external_event_id, period tstzrange, last_seen_at | unique (link_id, external_event_id); GiST index on (resource_id, period) |
 | `external_event_map` | booking_item_id, link_id, external_event_id, etag | Our item ↔ provider event, for idempotent upsert/delete |
+| `mock_calendar_events` | calendar_id, external_event_id, title, period tstzrange, attendees jsonb, source (`pushed`/`external`), deleted_at | **Mock Google Calendar (D16, D18)**: the mock adapter stores "Google" events here. Admins can add `external` events to simulate meetings booked outside our system. A failure-injection setting makes the mock return errors. |
 | `sync_conflicts` | booking_item_id, external_busy_block_id, detected_at, resolved_at, resolution | Shown to admins; never auto-resolved |
 
 ### 3.8 Outbox, notifications, audit, assistant
 
 | Table | Columns | Notes |
 |---|---|---|
-| `outbox_events` | topic (`calendar.push`, `calendar.delete`, `notify.email`, …), payload jsonb, dedupe_key, status (`pending`/`done`/`dead`), attempts, next_attempt_at, last_error | Partial index on (next_attempt_at) WHERE status='pending'. Worker uses `FOR UPDATE SKIP LOCKED`. Dead after 10 attempts. |
+| `outbox_events` | topic (`calendar.push`, `calendar.delete`, `notify.email`, …), payload jsonb, dedupe_key, status (`pending`/`done`/`dead`), attempts, next_attempt_at, last_error | Partial index on (next_attempt_at) WHERE status='pending'. Drained right after the commit that wrote it (Vercel `waitUntil`) and by the daily job, using `FOR UPDATE SKIP LOCKED` (ADR-0015). Dead after 10 attempts. |
 | `notifications` | user_id, kind, payload jsonb, read_at | |
 | `audit_log` | actor_user_id null, actor_kind (`user`/`assistant`/`system`), action, entity_type, entity_id, data jsonb, request_id | Append-only. Indexed by (org_id, created_at). |
 | `assistant_conversations` | user_id, title, last_activity_at | Retention sweep (D25) |
@@ -187,7 +189,7 @@ Ledger kinds and their effect:
 - `booking_items (org_id, resource_id, starts_at)` and the GiST from the exclusion constraint
 - `booking_items (org_id, status, hold_expires_at)` WHERE status='pending_approval', used by the expiry sweeper
 - `booking_requests (org_id, requester_id, created_at desc)`
-- `approval_tasks (org_id, approver_group_id, status)`
+- `approval_tasks (org_id, status, created_at)`
 - `budget_ledger (org_id, budget_id, created_at)`
 - `resources (org_id, resource_type_id, location_id) WHERE status='active'`; GIN on `resources.attributes` if attribute filtering is slow
 

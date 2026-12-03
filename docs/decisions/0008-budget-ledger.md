@@ -1,6 +1,6 @@
 # ADR-0008: Append-only budget ledger with reservations
 
-**Status:** Proposed · 2026-12-03 (depends on D10–D15)
+**Status:** Accepted · 2026-12-03 (D10–D15 decided)
 
 ## Context
 Budgets must be correct under concurrent bookings, auditable, and must handle pending approvals and cancellations.

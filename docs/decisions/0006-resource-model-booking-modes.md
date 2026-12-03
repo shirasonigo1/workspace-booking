@@ -12,7 +12,7 @@ Rooms, cars, equipment, catering "and other resources" behave differently. Addin
   - `pooled`: `quantity` identical units, enforced by a locked sum check.
   - `order`: no time-slot clash, only lead time and optional daily capacity.
 - The mode is copied onto each booking item at creation so the constraint can use it, and it's immutable on a type once resources exist.
-- Common fields (capacity, quantity, location, price, buffers) are real columns. Only type-specific details go in JSON.
+- Common fields (capacity, quantity, location, price) are real columns. Only type-specific details go in JSON.
 
 ## Consequences
 - New resource kinds are configuration, not code.

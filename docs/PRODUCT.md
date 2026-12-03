@@ -1,6 +1,6 @@
 # Product Requirements — Workspace Booking
 
-Status: **Draft for review** · Last updated: 2026-12-03
+Status: **Decisions recorded 2026-12-03** · Last updated: 2026-12-03
 
 This document separates three kinds of statement:
 
@@ -17,11 +17,11 @@ An AI-powered workplace resource management platform. Employees book meeting roo
 | Persona | Goals | Frustrations today |
 |---|---|---|
 | **Employee** (e.g. Dana, project manager) | Book a room + catering for a client meeting in under a minute; know immediately if it's confirmed or waiting for approval. | Several tools for rooms, cars and catering; unclear rules; no idea how much budget is left. |
-| **Approver** (e.g. Omer, team lead / budget holder) | Approve or reject quickly with the cost, policy reason and budget impact visible. | Approval requests arrive by email without context. |
+| **Approver** = an org admin in this version (D6) | Approve or reject quickly with the cost, policy reason and budget impact visible. | Approval requests arrive by email without context. |
 | **Resource administrator** (e.g. facilities manager) | Add resources, set rules and availability, connect room calendars, see utilisation. | Spreadsheets; double bookings; rooms booked but unused. |
 | **Organisation administrator** (e.g. operations / IT) | Manage users, groups and roles; allocate budgets; review spend. | No single view of spend; access managed by hand. |
 
-[A] Approver is a role, not a separate user type: any employee can also be an approver.
+Approvals are handled by org admins in this version (D6). A separate approver role may return later.
 
 ## 3. Capabilities
 
@@ -68,7 +68,7 @@ An AI-powered workplace resource management platform. Employees book meeting roo
 |---|---|
 | Organisation | A tenant. All data belongs to exactly one organisation. |
 | Group | A set of users (team, department, office). Groups receive access grants and budgets. |
-| Role | Organisation-wide capability: `employee`, `approver`, `resource_admin`, `org_admin`. |
+| Role | Organisation-wide capability: `employee`, `resource_admin`, `org_admin` (D6 removed `approver`). |
 | Resource type | A category with a **booking mode** and attribute definitions (e.g. "Meeting room": exclusive; capacity, AV). |
 | Booking mode | `exclusive` (one booking per time slot: rooms, cars), `pooled` (N identical units: laptops), `order` (no time-slot clash, only lead time/capacity: catering). |
 | Resource | A bookable thing of a type, optionally at a location. |
@@ -97,16 +97,17 @@ Acceptance criteria are summarised; full criteria live in `docs/TASKS.md`.
 - **US-E7** As an employee I get in-app and email notifications for confirmation, approval, rejection, expiry and cancellation.
 - **US-E8** As an employee I can ask the assistant why I can't book something and get an explanation based on the actual policy result.
 
-### Approver
+### Approver (org admin, D6)
 - **US-P1** As an approver I see a queue of items awaiting my decision with cost, reason for approval and budget impact.
 - **US-P2** As an approver I approve or reject with an optional comment; the requester is notified.
 
 ### Administrator
 - **US-A1** Invite users, deactivate them, assign roles and group memberships.
-- **US-A2** Create resource types (booking mode + attribute fields) and resources (location, capacity/quantity, price, buffer).
+- **US-A2** Create resource types (booking mode + attribute fields) and resources (location, capacity/quantity, price).
 - **US-A3** Grant groups access to a type, location or resource.
 - **US-A4** Define booking rules (lead time, min/max duration, opening hours, max active bookings).
-- **US-A5** Define approval rules (always, cost over threshold, over budget, outside policy) with an approver group.
+- **US-A5** Define approval rules (always, cost over threshold, over budget, outside policy). All approvals go to org admins (D6).
+- **US-A10** As an org admin I can book over an existing booking (bump). The bumped booking is cancelled, its budget released and its owner notified with the reason (D2).
 - **US-A6** Allocate a budget to a group for a period; approve additional expenditure requests.
 - **US-A7** Connect a calendar account and link resources to external calendars; see sync status and errors.
 - **US-A8** View utilisation per resource/type/location and expenditure per group/period; export CSV.
@@ -115,73 +116,73 @@ Acceptance criteria are summarised; full criteria live in `docs/TASKS.md`.
 ## 6. MVP scope
 
 ### In scope [R]
-- Single organisation per deployment in practice, with a multi-tenant-ready data model (`org_id` everywhere). See D24.
+- One organisation (D24), with a multi-tenant-ready data model (`org_id` everywhere).
 - Resource types: meeting rooms, cars (exclusive), equipment (pooled), catering (order).
 - Manual booking flow and assistant booking flow, both ending in the same confirm step.
 - Multi-item booking requests.
-- Single-step approvals by approver group.
+- Single-step approvals by any org admin (D6). Org admins can bump bookings (D2).
 - Group budgets per period with ledger, reservations and over-budget approval.
-- One calendar provider: push bookings to resource calendars, import busy times.
-- In-app notifications; email notifications.
+- Google Calendar sync **via a mock adapter** (D16, D18): push bookings and invites, import busy times.
+- In-app notifications; email through a mock sender, Gmail later (D26).
 - Utilisation and expenditure reports with CSV export; audit log.
 
 ### Out of scope for MVP [R]
 Recurring bookings · multi-level approval chains · SSO/SAML and SCIM provisioning · two-way calendar editing · waitlists and bumping · booking on behalf of others · mobile apps · Slack/Teams bots · payments/invoicing · car mileage/fuel tracking · check-in / no-show release · multiple currencies per organisation.
 
-## 7. Open product decisions
+## 7. Product decisions
 
-Decisions were **deferred by the product owner on 2026-12-03**. Until decided, the default below is the working assumption used by all specification documents. Each is tagged where it affects design.
+Decided by the product owner on **2026-12-03**. "Owner's words" quotes the answer where it changed the proposed default. Later changes go in a new dated row, not an edit.
 
 ### Booking conflicts
-| ID | Question | Working assumption |
-|---|---|---|
-| D1 | Does a pending (unapproved) item hold the slot? | Yes, until decided or until hold expiry (default 48 h, and never past start time). Then it expires and releases slot and budget. |
-| D2 | Can priority users or admins bump existing bookings? | No. First come, first served. |
-| D3 | Buffer/setup time between bookings? | Optional per-resource `buffer_before` / `buffer_after` minutes. |
-| D4 | Recurring bookings in MVP? | No. |
-| D5 | Multi-item request semantics | Creation is all-or-nothing. Afterwards each item is approved/cancelled independently; requester is notified if an item is rejected. |
+| ID | Decision |
+|---|---|
+| D1 | **Rooms confirm instantly when free**, unless an admin adds an approval rule for that room or cost (owner: "if the room is free approve immediately"). Items that need approval are `pending_approval` and **hold the slot** until decided or until the hold expires (48 h, never past start time). Expired holds release slot and budget. Concurrency is optimistic: an insert that overlaps fails on the database constraint (ADR-0007), with no pre-locking for exclusive resources. |
+| D2 | **Org admins can bump** an existing booking (owner: "yes for now"). The bumped item is cancelled with reason `bumped`, its budget is released, and its owner is notified. Everyone else is first come, first served. Priority users are not in this version. |
+| D3 | **No buffers** between bookings in this version. |
+| D4 | No recurring bookings in the MVP. |
+| D5 | Multi-item requests are created all-or-nothing. Afterwards each item is approved or cancelled on its own, and the requester is told if an item is rejected. |
 
 ### Approvals
-| ID | Question | Working assumption |
-|---|---|---|
-| D6 | Who approves? | Members of an approver group named on the approval rule; any one member decides. Requester never approves their own item. |
-| D7 | Approval triggers | `always`, `cost_over` threshold, `over_budget`, `outside_policy` (soft rules). |
-| D8 | Approval timeout | Item expires at hold expiry; slot and budget released; requester notified. |
-| D9 | Modifying a confirmed item | Re-run policy; requires approval again only if the new evaluation requires approval. Old slot kept until new one is confirmed. |
+| ID | Decision |
+|---|---|
+| D6 | **Any org admin approves** (owner: "Admin approve"). One approval queue is visible to all org admins, and any one of them decides. There are no per-rule approver groups and no separate `approver` role in this version. Nobody approves their own request. |
+| D7 | Approval triggers: resource type, cost over a threshold, outside policy (duration or lead time), over budget. |
+| D8 | Timeout: the item expires, and slot and budget are released. |
+| D9 | Editing a confirmed booking re-runs policy. Approval is needed again only if the new evaluation requires it. |
 
 ### Budgets
-| ID | Question | Working assumption |
-|---|---|---|
-| D10 | Budget holder | Group. A user books against one of their groups' budgets (default: primary group). |
-| D11 | Period and rollover | Configurable per organisation (monthly/quarterly/annual); no rollover. |
-| D12 | Over budget | Item routes to an over-budget approval by the budget's approver group; approval records a top-up. Not a hard block. |
-| D13 | Pricing units | Per booking, per hour, or per unit (e.g. per person). Integer minor units. |
-| D14 | Cancellation refund | Full release of reserved/committed amount. No fees in MVP. |
-| D15 | Currencies | One currency per organisation. |
+| ID | Decision |
+|---|---|
+| D10 | Budgets are held by groups. |
+| D11 | Period is set per organisation (monthly, quarterly or annual), with no rollover. |
+| D12 | Over budget goes to an additional-expenditure approval (by an org admin), not a block. |
+| D13 | Pricing per booking, per hour, or per unit/person. No car mileage. |
+| D14 | Cancelling fully releases or refunds the amount. No cancellation fees yet. |
+| D15 | One currency per organisation. |
 
 ### Calendar synchronisation
-| ID | Question | Working assumption |
-|---|---|---|
-| D16 | First provider | Google Workspace (Microsoft 365 second). Provider adapter interface keeps this swappable. |
-| D17 | Direction | Our system is source of truth. Push our bookings to resource calendars; import external busy times as blocks. No inbound edits. |
-| D18 | Invite on employee's personal calendar? | Yes, requester added as attendee on the pushed event, if the provider allows. |
+| ID | Decision |
+|---|---|
+| D16 | Google Workspace first. **The MVP uses a mock Google Calendar adapter** that behaves like the real one (events, busy times, failures), behind the same provider interface. The real Google adapter comes later. |
+| D17 | Our system is the source of truth. We push bookings out and import busy times. No inbound edits. |
+| D18 | Bookings appear on the requester's personal calendar as an invite, **via the same mock** in this version. |
 
 ### Resource permissions
-| ID | Question | Working assumption |
-|---|---|---|
-| D19 | Grant model | Allow-only grants from group → resource type, location or resource. No deny rules. Admins bypass grants for viewing, not for booking rules. |
-| D20 | Booking on behalf of others | Not in MVP. |
-| D21 | Visibility | Resources a user can't book are hidden. Other people's bookings show as "Busy" without names (admins see names). |
+| ID | Decision |
+|---|---|
+| D19 | Allow-only grants from groups to a resource type, location or single resource. No deny rules. |
+| D20 | No booking on behalf of others in the MVP. |
+| D21 | Resources a user can't book are hidden. Other people's bookings show as "Busy" without names (admins see names). |
 
 ### Platform
-| ID | Question | Working assumption |
-|---|---|---|
-| D22 | Identity provider | Supabase Auth (email magic link + Google). Enterprise SSO not in MVP. |
-| D23 | Backend hosting / managed Postgres | Undecided. Any container host + managed Postgres 16+; local via Docker Compose. Needed before first staging deploy (end of M2). |
-| D24 | Tenancy | Multi-tenant data model; organisations created by a platform operator script (no self-serve signup). |
-| D25 | Data residency, GDPR, transcript retention | EU region where available; assistant transcripts kept 90 days; audit log 2 years. |
-| D26 | Email provider | Undecided; behind a small `EmailSender` port with a console implementation for dev. |
-| D27 | Project/repo name | `workspace-booking` (decided). |
+| ID | Decision |
+|---|---|
+| D22 | Supabase Auth (email magic link). No enterprise SSO. |
+| D23 | **API on Vercel** (Express as a Vercel Function, **Hobby plan**). **Database on Supabase Postgres**. **Web app on Netlify**, proxying `/api/*` to Vercel. Hobby allows at most daily scheduled jobs, so background work is designed not to depend on frequent cron (ADR-0015). See ADR-0014. |
+| D24 | **One organisation for now.** The data model keeps `org_id` and the isolation rules (ADR-0005), because they're already built and cheap to keep. There's no organisation sign-up flow, and the organisation is created by the seed. |
+| D25 | Data residency, GDPR and transcript retention: **nothing implemented now** (owner: "just mock, do nothing now"). Transcripts are stored, with no retention job. Revisit before real users. |
+| D26 | Email via **Google** (Gmail / Google Workspace). Built behind an `EmailSender` interface. Development uses a console/mock sender, and the Gmail adapter comes with M7. |
+| D27 | Project name `workspace-booking`. |
 
 ## 8. Success measures [R]
 - 80% of bookings completed in under 60 seconds (manual) / 3 turns (assistant).

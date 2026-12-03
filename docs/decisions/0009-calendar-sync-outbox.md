@@ -1,6 +1,6 @@
 # ADR-0009: Calendar sync via transactional outbox
 
-**Status:** Proposed · 2026-12-03 (depends on D16–D18)
+**Status:** Accepted · 2026-12-03. Delivery mechanism amended by [ADR-0015](0015-background-work-without-frequent-cron.md). The MVP provider is a mock Google adapter (D16, D18).
 
 ## Context
 Bookings must reach external calendars reliably. Calling the provider inside the booking transaction would couple our availability to theirs. Calling it after the commit would lose events on crashes.

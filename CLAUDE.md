@@ -2,7 +2,7 @@
 
 AI-powered workplace resource booking (rooms, cars, equipment, catering). npm-workspaces monorepo with a modular-monolith API.
 
-**Spec status:** Specification drafted 2026-12-03 and awaiting owner approval. Product decisions D1–D26 are deferred, and their working defaults are in `docs/PRODUCT.md` §7. **Don't silently change a default.** If code needs a different behaviour, flag it and update the doc.
+**Spec status:** Product decisions D1–D27 were recorded on 2026-12-03 (`docs/PRODUCT.md` §7). Key ones that shape code: free rooms confirm instantly (D1); org admins can bump (D2); no buffers (D3); org admins approve and there is no `approver` role (D6); calendar and invites use a **mock Google adapter** (D16, D18); API on **Vercel Hobby**, DB on **Supabase**, web on **Netlify** (ADR-0014); no frequent cron, so nothing may rely on a background job for correctness (ADR-0015). If code needs different behaviour, flag it and record a new dated decision.
 
 ## Read first
 - `docs/ARCHITECTURE.md`: modules, boundaries, data flows
@@ -20,17 +20,20 @@ packages/shared   Zod schemas: API contracts, AI blocks, domain enums
 ```
 
 ## Commands
-(Finalised in task T0.11. Until then, these are the intended names.)
+Run from the repo root. Docker runs via OrbStack. Environment variables are documented in `docs/ENVIRONMENT.md`, and the `.env` file goes in the repo root.
 ```
 npm install
-docker compose up -d db        # Postgres
-npm run db:migrate             # prisma migrate dev
-npm run db:seed
-npm run dev                    # api + web
+npm run db:up                  # Postgres 18 in Docker (also creates wb_app role and wb_test DB)
+npm run db:migrate             # prisma migrate dev (needs MIGRATION_DATABASE_URL)
+npm run db:seed                # demo org; SEED_ADMIN_EMAIL becomes org_admin
+npm run dev                    # api :3000 + web :5173 (Vite proxies /api)
 npm run lint && npm run typecheck && npm test
-npm run test:e2e               # Playwright (from M2)
-npm run eval:assistant         # live model evals (M5; costs money, run on request)
+docker compose --profile full up -d --build   # db + migrate + api container
 ```
+- New migration: `cd apps/api && npx prisma migrate dev --create-only --name <name>`, append the hand-written SQL, then `npx prisma migrate dev`.
+- API integration tests need `TEST_DATABASE_URL` / `TEST_MIGRATION_DATABASE_URL`. The test setup wipes that database and refuses any name not ending in `_test`.
+- Module wiring: each module exposes `index.ts` (`create<Module>Module(db)`). Code outside a module imports only its `index.ts` or service. ESLint enforces repository privacy.
+- Versions are pinned exactly. TypeScript is held at 6.0.x (ADR-0001), and Prisma CLI and client stay on the same 7.x.
 
 ## Non-negotiable rules
 1. **Module boundaries.** Routes do parse → service → map, with no logic. A repository is imported only by its own module's service. Cross-module calls go through services.

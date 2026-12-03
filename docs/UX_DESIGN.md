@@ -11,7 +11,7 @@ flowchart TB
   root --> home["Home<br/>assistant + upcoming + pending"]
   root --> book["Book<br/>browse & search"]
   root --> mine["My bookings<br/>upcoming · pending · past"]
-  root --> appr["Approvals<br/>(approvers only)"]
+  root --> appr["Approvals<br/>(org admins, D6)"]
   root --> bud["Budgets"]
   root --> admin["Admin<br/>(resource_admin / org_admin)"]
   book --> bt["By type: Rooms · Cars · Equipment · Catering"]
@@ -38,7 +38,7 @@ Navigation items are hidden when the role is missing. The API enforces the same 
 | Booking draft | List of items (can mix types), shared title/notes, budget selector, live **preview** per item (available, outcome, price), total + budget impact | Confirm |
 | My bookings | Tabs: Upcoming / Pending / Past. Item rows with status badge | Modify / Cancel |
 | Approvals | Queue table: requester, resource, when, price, reason badge(s), budget impact | Approve / Reject (comment) |
-| Budgets | Per group: allocated, committed, reserved, available bar; recent ledger for approvers/admins | — |
+| Budgets | Per group: allocated, committed, reserved, available bar; recent ledger for org admins | — |
 | Admin › Policies › Simulator | Pick user + draft → shows the same preview the user would get | — |
 | Admin › Integrations | Connections with status, resources ↔ calendars mapping, last sync, error and conflict list | Connect / Link / Retry |
 
@@ -82,9 +82,13 @@ Notification "2 requests need your approval" → Approvals queue → row expands
 
 ### 4.4 Over budget
 
-The draft preview shows "Exceeds Marketing budget by €80 — needs approval from Finance". The user can still Confirm, and the item becomes pending with an `OVER_BUDGET` reason. When the approver approves, the top-up and commit are recorded together.
+The draft preview shows "Exceeds Marketing budget by €80 — needs admin approval". The user can still Confirm, and the item becomes pending with an `OVER_BUDGET` reason. When the approver approves, the top-up and commit are recorded together.
 
-### 4.5 Admin: add a resource type and resource
+### 4.5 Admin bump (D2)
+
+An org admin picks a busy slot. The grid shows who holds it, and the draft shows "Overrides Dana's booking (10:00–11:00)" with a required reason. On Confirm, the admin's booking is created, Dana's is cancelled and released, and Dana gets a notification with the reason.
+
+### 4.6 Admin: add a resource type and resource
 
 Admin › Resources › Types › New → name, booking mode (explained with examples), attribute fields builder → Save → New resource (form generated from attribute fields) → Access tab (grant to groups) → Calendar tab (optional link).
 

@@ -1,6 +1,6 @@
 # ADR-0012: Netlify frontend, containerised API, managed Postgres
 
-**Status:** Proposed · 2026-12-03 (API host and Postgres provider pending: D23)
+**Status:** Superseded by [ADR-0014](0014-hosting-vercel-supabase-netlify.md) · 2026-12-03
 
 ## Context
 Netlify is required for the frontend. The API needs a long-running process for background workers, which rules out serverless functions for the core API. Deployment must be portable.
