@@ -66,6 +66,18 @@ export default tseslint.config(
           ],
         },
       ],
+      // Dynamic loading would get round the list above, and the assistant never needs it (T5.9).
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ImportExpression',
+          message: 'No dynamic import() in the assistant module (ADR-0010).',
+        },
+        {
+          selector: "CallExpression[callee.name='require']",
+          message: 'No require() in the assistant module (ADR-0010).',
+        },
+      ],
     },
   },
 );

@@ -9,3 +9,6 @@ export * from './api/catalog';
 export * from './domain/policy';
 export * from './api/booking';
 export * from './api/budget';
+export * from './ai/blocks';
+export * from './ai/tools';
+export * from './ai/strict';
