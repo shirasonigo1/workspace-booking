@@ -17,7 +17,7 @@ Related: [DATABASE](DATABASE.md) · [API](API.md) · [AI_DESIGN](AI_DESIGN.md) �
 flowchart LR
   emp([Employee]) --> web
   adm([Administrator]) --> web
-  web["Web app<br/>React + Vite<br/>(Netlify, /api proxied)"] -- "HTTPS JSON<br/>Bearer JWT" --> api
+  web["Web app<br/>React + Vite<br/>(Vercel static, /api proxied)"] -- "HTTPS JSON<br/>Bearer JWT" --> api
   web -- login --> auth["Supabase Auth"]
   api["API<br/>Express modular monolith<br/>(Vercel Function)"] --> db[("Supabase Postgres<br/>(pooler, transaction mode)")]
   api -- "verify JWT (JWKS)" --> auth
@@ -195,13 +195,13 @@ flowchart LR
 | Configuration | Env vars validated by Zod at startup; fail fast. |
 | Observability | `/healthz`, `/readyz`; request metrics logged; OpenAI token usage logged per turn. |
 
-## 7. Deployment (ADR-0014)
+## 7. Deployment (ADR-0014, ADR-0016)
 
 ```mermaid
 flowchart LR
   gh["GitHub<br/>main branch + PRs"] -- "CI: lint, typecheck, test, build" --> gh
-  gh -- "build web" --> net["Netlify<br/>static SPA + /api proxy redirect"]
-  gh -- "deploy api" --> ver["Vercel (Hobby)<br/>Express as one function<br/>+ daily cron"]
+  gh -- "build web" --> net["Vercel project: web<br/>static SPA + /api rewrite"]
+  gh -- "deploy api" --> ver["Vercel project: api (Hobby)<br/>Express as one function<br/>+ daily cron"]
   net -- "/api/* proxy" --> ver
   ver -- "pooler :6543, wb_app" --> pg[("Supabase Postgres")]
   dev["Developer / CI"] -- "prisma migrate deploy<br/>(direct connection, owner)" --> pg
@@ -209,8 +209,9 @@ flowchart LR
 
 - **Local:** Docker (OrbStack) runs Postgres. `npm run dev` runs the API (Express server) and Vite. `docker compose --profile full up` runs the API image too, as a portable fallback.
 - **Environments:** local → staging → production. Migrations run as a release step (`prisma migrate deploy`) before the new API version receives traffic.
-- **Netlify:** SPA fallback redirect; `/api/*` proxied to the Vercel API URL so the browser makes same-origin requests (no CORS).
-- **Vercel:** the API entry exports the Express app. Put the function region next to the Supabase region.
+- **Vercel, two projects in one account (ADR-0016):**
+  - **web** (Root Directory `apps/web`): static Vite build. `vercel.json` rewrites `/api/*` to the API project's domain (proxied, so the browser stays same-origin and there's no CORS), then everything else to `/index.html` (SPA fallback).
+  - **api** (Root Directory `apps/api`): the entry exports the Express app as one function. Put the function region next to the Supabase region.
 
 ## 8. Technology choices (summary)
 
@@ -228,5 +229,5 @@ Versions checked on npm on 2026-12-03 and pinned exactly in M0.
 | Auth | Supabase Auth + `jose` for JWKS verification | |
 | LLM | OpenAI Responses API via `openai` SDK | Model chosen at M5 (see AI_DESIGN §9) |
 | Jobs | Postgres outbox drained after commit (`waitUntil`) + daily Vercel cron | ADR-0015 |
-| Hosting | Netlify (web), Vercel Hobby (API), Supabase (Postgres + Auth) | ADR-0014 |
+| Hosting | Vercel Hobby (two projects: web and API), Supabase (Postgres + Auth) | ADR-0014, ADR-0016 |
 | Tests | Vitest, Supertest, Testcontainers or compose Postgres, Playwright (E2E, from M2) | |

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+apps/api/src/generated/
+.vercel/
+apps/api/server.mjs
+apps/api/server.mjs.map
+playwright-report/
+test-results/
+apps/web/e2e/.auth/
+apps/web/e2e/.dist/

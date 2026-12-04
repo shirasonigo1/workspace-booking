@@ -74,15 +74,15 @@ erDiagram
 | Table | Columns | Notes |
 |---|---|---|
 | `access_grants` | group_id, scope (resource_type_id \| location_id \| resource_id) | Allow-only (D19). A user may book a resource if any of their groups holds a grant matching the resource, its type or its location. |
-| `booking_rules` | scope, min_lead_minutes, max_lead_days, min_duration_min, max_duration_min, opening_hours jsonb (per weekday), max_active_per_user, enforcement (`hard`/`soft`) | Hard rules deny. Soft rules produce `outside_policy`, which can trigger approval (D7). Where several rules apply, the most specific scope wins per field. |
-| `approval_rules` | scope, trigger (`always`/`cost_over`/`over_budget`/`outside_policy`), threshold_minor null, priority | `cost_over` requires a threshold. Approvals go to org admins (D6). No approver group in this version. Rooms have no rule by default, so they confirm instantly when free (D1). |
+| `booking_rules` | scope, min_lead_minutes, max_lead_days, min_duration_min, max_duration_min, opening_hours jsonb (per weekday), max_active_per_user, enforcement (`hard`/`soft`) | Hard rules deny. A broken soft rule sends the item to approval (D7, ADR-0017). Hard and soft rules are resolved separately; within each, the most specific scope wins per field. |
+| `approval_rules` | scope, name (unique per org), trigger (`always`/`cost_over`), threshold_minor null | `cost_over` ⇔ threshold set (CHECK), threshold ≥ 0, one scope at most (CHECK). Every matching rule applies; no priority (ADR-0017). Approvals go to org admins (D6). Rooms have no rule by default, so they confirm instantly when free (D1). `over_budget` arrives with M4 as an automatic reason, not a rule. |
 
 ### 3.4 Booking
 
 | Table | Columns | Constraints |
 |---|---|---|
-| `booking_requests` | requester_id, budget_id null, title, notes, source (`manual`/`assistant`), idempotency_key | unique (org_id, requester_id, idempotency_key) |
-| `booking_items` | request_id, resource_id, booking_mode (copied from type at creation), starts_at, ends_at, **period tstzrange** `[starts_at, ends_at)` (no buffers, D3), quantity, status, price_minor, hold_expires_at null, replaces_item_id null, cancelled_at, cancel_reason, version | see below |
+| `booking_requests` | requester_id, funding_group_id null (ADR-0018), title, notes, source (`manual`/`assistant`), idempotency_key | unique (org_id, requester_id, idempotency_key) |
+| `booking_items` | request_id, resource_id, booking_mode (copied from type at creation), starts_at, ends_at, **period tstzrange** `[starts_at, ends_at)` (no buffers, D3), quantity, status, price_minor, budget_id null (set only when price_minor > 0, CHECK), hold_expires_at null, replaces_item_id null, cancelled_at, cancel_reason, version | see below |
 
 **Integrity constraints on `booking_items`:**
 
@@ -132,16 +132,18 @@ stateDiagram-v2
 
 | Table | Columns | Constraints |
 |---|---|---|
-| `approval_tasks` | booking_item_id, approval_rule_id, trigger, status (`pending`/`approved`/`rejected`/`expired`/`cancelled`), decided_by null, decided_at, comment, due_at | one `pending` task per (item, rule) via partial unique index; `decided_by` ≠ item requester (checked in service) |
+| `approval_tasks` | booking_item_id, status (`pending`/`approved`/`rejected`/`expired`/`cancelled`), reasons jsonb (the `PolicyReason[]` that required it), decided_by_id null, decided_at null, comment null | **one task per item** (unique `(org_id, booking_item_id)`); `reasons` is a JSON array; `decided_at` set ⇔ status ≠ pending; approved/rejected need a decider; rejected needs a comment (all CHECKs); `decided_by` ≠ item requester (service, 403) |
 
-An item becomes `confirmed` only when **all** its pending tasks are approved. Any single rejection rejects the item.
+One task carries every reason an item needs approval (ADR-0017), so one decision settles it. Deciding locks the item row, then moves the task only from `pending`, so concurrent decisions can't both win. When an item stops holding (expired, cancelled, bumped), its pending task follows with the same status.
+
+`booking_items.slot_key` (uuid, defaults to the item id) takes part in the exclusion constraint as `slot_key WITH <>`. A pending change (D9) copies its original's `slot_key`, so it may overlap the original but nothing else. A CHECK forbids an item replacing itself.
 
 ### 3.6 Budgets (ADR-0008)
 
 | Table | Columns | Constraints |
 |---|---|---|
-| `budgets` | group_id, period_start date, period_end date, version | unique (org_id, group_id, period_start); period_end > period_start |
-| `budget_ledger` | budget_id, booking_item_id null, kind, amount_minor (> 0), created_by, actor_kind, memo | append-only: the app role is granted no UPDATE or DELETE |
+| `budgets` | group_id, period_start date, period_end date | unique (org_id, group_id, period_start); period_end > period_start; group FK is RESTRICT, so a group with budgets can't be deleted |
+| `budget_ledger` | budget_id, booking_item_id null, kind, amount_minor, created_by_id null, actor_kind, memo | append-only: the app role has no UPDATE, DELETE or TRUNCATE. CHECKs: amount > 0, except an `adjustment`, which is signed and ≠ 0; `reserve`/`release_reservation`/`commit`/`refund` name their item, `allocation`/`adjustment` never do; `top_up` and `adjustment` need a memo. One `allocation` per budget (partial unique index). |
 
 Ledger kinds and their effect:
 
@@ -159,7 +161,8 @@ Ledger kinds and their effect:
 
 - **Concurrency:** every ledger write first runs `SELECT … FROM budgets WHERE id = $1 FOR UPDATE`. Over-budget detection happens under that lock.
 - **Invariant tests:** for each budget, the sum of commits minus refunds equals the sum of `price_minor` over its confirmed items.
-- **Which budget is charged:** the period containing `starts_at`, for the request's `budget_id` group.
+- **Which budget is charged (ADR-0018):** the request's `funding_group_id` group, for the period containing the item's `starts_at` in the organisation's time zone; the item stores it in `budget_id`. No budget for that period = €0: the item is over budget, needs approval, and the budget row is created on first charge. Approval tops up exactly the overspend (`allocated − committed` short of the price), then commits.
+- **Lock order:** idempotency key → budget rows (id order) → items and resources. Write paths learn their budget ids before taking item locks, including budgets of overdue holds they expire and bookings they may bump. A ledger write also locks its own budget, so a budget learned late is still locked (only out of order; Postgres's deadlock detection covers that rare case).
 
 ### 3.7 Calendar sync
 
@@ -187,7 +190,7 @@ Ledger kinds and their effect:
 ## 4. Indexes (beyond PK/unique)
 
 - `booking_items (org_id, resource_id, starts_at)` and the GiST from the exclusion constraint
-- `booking_items (org_id, status, hold_expires_at)` WHERE status='pending_approval', used by the expiry sweeper
+- `booking_items (org_id, status, hold_expires_at)` WHERE status='pending_approval', used by lazy expiry and the daily job
 - `booking_requests (org_id, requester_id, created_at desc)`
 - `approval_tasks (org_id, status, created_at)`
 - `budget_ledger (org_id, budget_id, created_at)`
@@ -197,10 +200,11 @@ Ledger kinds and their effect:
 
 ```
 BEGIN;
-  SELECT … FROM budgets WHERE id=$budget FOR UPDATE;            -- if priced
+  SELECT … FROM budgets WHERE id = ANY($budgets) ORDER BY id FOR UPDATE;  -- paying group's + those of holds it may expire or bump
   SELECT … FROM resources WHERE id = ANY($ids) ORDER BY id FOR UPDATE;  -- stable lock order; prevents deadlocks
   -- pooled: sum overlapping quantities; external busy: overlap check
   INSERT booking_requests …; INSERT booking_items …;            -- EXCLUDE may raise 23P01 → 409
+  -- over budget decided here, under the lock (OVER_BUDGET → pending)
   INSERT budget_ledger (reserve | commit) …;
   INSERT approval_tasks …; INSERT outbox_events …; INSERT audit_log …;
 COMMIT;

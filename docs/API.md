@@ -13,7 +13,7 @@ Base path: `/api/v1`. All request and response bodies are defined as Zod schemas
 | Time | ISO 8601 with offset in requests (`2026-12-04T10:00:00+02:00`). Responses are UTC `Z` plus the resource `timezone` field for display. |
 | Money | `{ "amountMinor": 4500, "currency": "EUR" }` |
 | Pagination | Cursor based: `?limit=50&cursor=…` → `{ items: [...], nextCursor: string \| null }` |
-| Idempotency | `Idempotency-Key` header **required** on `POST /booking-requests`, `/assistant/proposals/:id/confirm`, `/approvals/:id/*` and `/budgets/:id/top-ups`. A replay with the same key and body returns the original response. The same key with a different body returns `409 IDEMPOTENCY_MISMATCH`. |
+| Idempotency | `Idempotency-Key` header **required** on `POST /booking-requests`, `/assistant/proposals/:id/confirm`, `/approvals/:id/*` and `/budgets/:id/top-ups`. A replay with the same key and body returns the original response. The same key with a different body returns `409 IDEMPOTENCY_MISMATCH`. Only successful responses are stored, so a request that failed (409, 422) can be retried with the same key. Keys are per user, 8–200 characters, kept 24 h. |
 | Concurrency | Mutable resources return `version`. PATCH requires `ifVersion`. A stale version returns `409 VERSION_CONFLICT`. |
 | Errors | `{ "error": { "code": "BOOKING_CONFLICT", "message": "…", "details": { … }, "requestId": "…" } }` |
 
@@ -31,14 +31,14 @@ Base path: `/api/v1`. All request and response bodies are defined as Zod schemas
 | 429 | `RATE_LIMITED` | Mainly assistant endpoints |
 | 500 | `INTERNAL` | |
 
-`PolicyReason` = `{ code: 'NO_ACCESS' | 'LEAD_TIME' | 'MAX_DURATION' | 'OUTSIDE_HOURS' | 'MAX_ACTIVE' | 'OVER_BUDGET' | 'COST_OVER_THRESHOLD' | …, message, ruleId?, params }`. The UI and the assistant both render reasons from this structure. Neither invents its own explanations.
+`PolicyReason` = `{ code: 'NO_ACCESS' | 'LEAD_TIME' | 'MAX_DURATION' | 'OUTSIDE_HOURS' | 'MAX_ACTIVE' | 'OVER_BUDGET' | 'NO_BUDGET_GROUP' | 'COST_OVER_THRESHOLD' | 'APPROVAL_REQUIRED' | …, message, ruleId?, params, effect: 'deny' | 'needs_approval' }`. `effect` says whether the reason refuses the item (a hard rule) or only sends it to approval (a soft rule or an approval rule, ADR-0017). The UI and the assistant both render reasons from this structure. Neither invents its own explanations.
 
 ## 2. Session and profile
 
 | Method | Path | Role | Description |
 |---|---|---|---|
 | GET | `/me` | any | User, organisation (timezone, currency), roles, groups, `primaryGroupId` |
-| GET | `/me/budgets` | any | Budgets of the user's groups for the current period with balances |
+| GET | `/me/budgets` | any | `?periodStart=YYYY-MM-01` (default: the current period) → `BudgetList` `{ period: {start, end, label}, periodKind, items: BudgetSummary[] }` for the user's groups. `BudgetSummary` = `{ id \| null, group, period, allocated, reserved, committed, available, hasAllocation }` (Money each). `id` is null while a group has no budget for that period, which means €0 (ADR-0018). |
 | GET | `/notifications` | any | Paginated, `?unread=true` |
 | POST | `/notifications/:id/read` | any | |
 | POST | `/notifications/read-all` | any | |
@@ -51,26 +51,26 @@ Base path: `/api/v1`. All request and response bodies are defined as Zod schemas
 | GET | `/resource-types` | Types with `bookingMode` and `attributeSchema` |
 | GET | `/resources` | `?typeId&locationId&minCapacity&q&attr.<key>=<value>` → bookable resources only (D21), max 200, sorted by name. `attr.*` needs `typeId`; values are typed by that type's schema (unknown key, bad number or boolean → 400). A boolean `false` also matches resources where the field is unset. |
 | GET | `/resources/:id` | Detail, including price and applicable rules summary |
-| GET | `/resources/:id/availability` | `?from&to` → `{ busy: [{start,end,kind:'booking'\|'external'\|'closed'}], freeQuantity? }`, max 31-day window |
-| POST | `/availability/search` | `{ typeId, locationId?, start, end, quantity?, minCapacity?, attributes? }` → resources free for the whole interval, sorted by fit. Optional `alternatives: true` returns nearby times / similar resources. |
+| GET | `/resources/:id/availability` | `?from&to` → `{ bookingMode, quantity, timezone, busy: [{startsAt, endsAt, kind: 'booking'\|'external', quantity, mine, holderName?}], openingHours }`, max 31-day window. `holderName` only for org admins (D21). Pooled free units = `quantity` − peak overlapping usage. |
+| POST | `/availability/search` | `{ typeId, locationId?, startsAt, endsAt, quantity?, minCapacity?, alternatives? }` → `{ items: [{resource, freeQuantity}], alternatives }`: resources free and allowed by hard rules for the whole interval, smallest fitting capacity first. With `alternatives: true` and nothing free, nearby times are suggested. |
 
 ## 4. Bookings
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/booking-requests/preview` | Body = `BookingDraft`. Returns per-item `{ available, conflicts[], policy: {outcome, reasons[], approvals[]}, price }` plus `budgetImpact`. Read-only. |
+| POST | `/booking-requests/preview` | Body = `BookingDraft`. Returns per-item `{ available, conflicts[], wouldBump, policy: {outcome: 'allowed'\|'needs_approval'\|'denied', reasons[]}, price, alternatives[] }` plus `total`, `budget` and `canSubmit` (every item available and not denied; items that need approval can be submitted). `budget` = `{ group \| null, lines: [{ period, budgetId \| null, availableBefore, charge, availableAfter }] }` for the paying group, one line per period touched; null when nothing is priced. An item that doesn't fit gets an `OVER_BUDGET` reason (needs approval, D12); a priced item with no group to pay gets `NO_BUDGET_GROUP` (deny). Writes nothing. |
 | POST | `/booking-requests` | Body = `BookingDraft`. Creates request and items atomically (D5). `201` → `BookingRequest`. Errors: 409 / 422 as above. With `override: true` (**org_admin only**, D2) overlapping bookings are bumped instead of returning 409. The response lists `bumpedItemIds`. Non-admins get 403. |
 | GET | `/booking-requests` | Own requests. `?scope=upcoming\|pending\|past&cursor` |
 | GET | `/booking-requests/:id` | Own, or any for admins |
-| PATCH | `/booking-items/:id` | `{ ifVersion, startsAt?, endsAt?, quantity? }`. Re-runs policy (D9). Returns the updated item, or a new pending replacement item. |
-| POST | `/booking-items/:id/cancel` | `{ reason? }`. Releases or refunds budget. Outbox enqueues calendar delete. |
+| PATCH | `/booking-items/:id` | `{ ifVersion, startsAt?, endsAt?, quantity? }`. Re-runs policy (D9). Returns the updated item, or a new pending replacement item (`replacesItemId` set). 409 `INVALID_STATE` if a change is already waiting. |
+| POST | `/booking-items/:id/cancel` | `{ reason? }`. Releases or refunds budget. Cancelling an item also cancels its pending change. Outbox enqueues calendar delete. |
 | POST | `/booking-requests/:id/cancel` | Cancels all cancellable items |
 
 ```ts
 // packages/shared/src/api/booking.ts (abridged)
 BookingDraft = {
   title: string,
-  budgetId?: uuid,            // defaults to the user's primary group budget for the period
+  budgetGroupId?: uuid,       // which of the user's groups pays (ADR-0018); default: primary group, else the only group
   notes?: string,
   override?: boolean,         // org_admin only: bump overlapping bookings (D2)
   items: Array<{
@@ -81,24 +81,39 @@ BookingDraft = {
   }> (1..10)
 }
 
-BookingItem = { id, resourceId, resource: ResourceSummary, startsAt, endsAt, timezone,
-                quantity, status, price: Money, holdExpiresAt?, approvals: ApprovalSummary[], version }
+BookingItem = { id, requestId, resource: ResourceSummary, startsAt, endsAt, timezone,
+                quantity, status, price: Money, holdExpiresAt, cancelReason,
+                replacesItemId,            // a pending change of that item (D9)
+                approval: null | { id, status, reasons[], decidedBy, decidedAt, comment },
+                version }
 ```
+
+**Pricing** (integer minor units): `free` = 0 · `per_booking` = unit price once per item · `per_unit` = unit × quantity · `per_hour` = unit × quantity × minutes / 60, rounded half up.
+
+**Conflicts at submit** (409 `BOOKING_CONFLICT`): `details.items[] = { index, conflicts[], alternatives[] }`, only for the items that failed; nothing is created (D5). Conflict kinds: `booking` (another hold or confirmed booking), `external` (calendar busy block), `capacity` (pooled: `requested`, `available`), `draft` (two items of the same draft overlap on one resource). A pending hold past `holdExpiresAt` never conflicts and is marked expired in the same transaction (ADR-0015).
+
+**Approval** (M3, ADR-0017): an item that only breaks soft rules or matches approval rules is created `pending_approval`, holding its slot until `holdExpiresAt` = the earlier of now + 48 h and its start, with one approval task listing the reasons. The requester and the org admins (not the requester themself) are notified. The request total counts a pending change once (its original is already in it).
+
+**Policy denial** (422 `POLICY_DENIED`): `details.items[] = { index, reasons[] }`, with only the `deny` reasons. Hard rules in M2: `IN_PAST` (start more than 5 min ago), `LEAD_TIME`, `MAX_LEAD`, `MIN_DURATION`, `MAX_DURATION`, `OUTSIDE_HOURS`, `MAX_ACTIVE`. Per field the most specific rule wins (resource > location > type > org).
+
+**Modify**: only `confirmed` items that have not started. If the new values are allowed, the item is moved, resized or re-quantified in place and re-priced. If they need approval, a pending replacement is created beside the original, which stays confirmed; approving the change cancels the original (reason "replaced by an approved change"), rejecting or expiry leaves it. A conflict or denial leaves the original unchanged.
 
 ## 5. Approvals
 
 | Method | Path | Role | Description |
 |---|---|---|---|
-| GET | `/approvals` | org_admin | The organisation's approval queue (D6). `?status=pending` Includes item, requester, price, reasons, budget impact. |
-| POST | `/approvals/:id/approve` | org_admin | `{ comment? }`. 409 `INVALID_STATE` if already decided or expired. 403 if the admin is the requester. |
-| POST | `/approvals/:id/reject` | org_admin | `{ comment }` (required) |
+| GET | `/approvals` | org_admin | The organisation's queue (D6), newest first. `?status=pending\|decided&limit&cursor` → `{ items: ApprovalQueueItem[], nextCursor }`, each `{ id, status, reasons, decidedBy, decidedAt, comment, createdAt, requester, request: {id, title}, item: BookingItem, budget }`. `budget` = `{ group, period, available, topUp }` for a priced item (null when free): `available` counts this item's reservation; `topUp` is what approving would add to the budget (ADR-0018 §4). A task whose hold ran out is listed under `decided` as `expired`. |
+| POST | `/approvals/:id/approve` | org_admin | `{ comment? }` → the decided `ApprovalQueueItem`; the item becomes `confirmed` (a change replaces its original). 409 `INVALID_STATE` if already decided; if the hold has run out, 409 and the item expires. 403 if the admin is the requester. Another org's task → 404. |
+| POST | `/approvals/:id/reject` | org_admin | `{ comment }` (required, 1–500 chars); the item becomes `rejected` and its slot is released. Same errors as approve. |
 
 ## 6. Budgets
 
 | Method | Path | Role | Description |
 |---|---|---|---|
-| GET | `/budgets/:id` | member of group, or org_admin | Balance breakdown |
-| GET | `/budgets/:id/ledger` | org_admin | Paginated ledger entries |
+| GET | `/budgets/:id` | member of group, or org_admin | `BudgetSummary`. Anyone else (and another organisation) → 404. |
+| GET | `/budgets/:id/ledger` | org_admin | `?limit&cursor` → `{ items: [{ id, kind, amount, item: {id, requestId, resourceName} \| null, createdBy, actorKind, memo, createdAt }], nextCursor }`, newest first. `amount` is signed only for adjustments. |
+
+Charging (ADR-0018): a request's priced items are charged to the paying group's budget for the period containing each item's start (organisation time zone and period, D11). Confirmed → `commit`; pending → `reserve`; approval → `release_reservation` + `top_up` of any overspend + `commit`; rejection, expiry and cancellation of a pending item → `release_reservation`; cancelling or bumping a confirmed item → `refund` (D14). A group with no budget for a period has €0, so its priced items need approval; the budget is created on first charge. `BookingRequest` carries `fundingGroup: {id, name} \| null`.
 
 ## 7. Assistant (see AI_DESIGN.md)
 
@@ -123,14 +138,14 @@ All routes are under `/admin`. Roles: `org_admin` for people, budgets and integr
 | Resource types | `GET/POST /admin/resource-types` · `PATCH /admin/resource-types/:id` (`bookingMode` immutable once resources exist) |
 | Resources | `GET/POST /admin/resources` · `PATCH /admin/resources/:id` · `POST /admin/resources/:id/deactivate` |
 | Access grants | `GET/POST /admin/access-grants` · `DELETE /admin/access-grants/:id` |
-| Booking rules | `GET/POST /admin/booking-rules` · `PATCH/DELETE /admin/booking-rules/:id` |
-| Approval rules | `GET/POST /admin/approval-rules` · `PATCH/DELETE /admin/approval-rules/:id` |
-| Policy check | `POST /admin/policy/simulate` `{ userId, draft }` → the preview as that user would see it ("why can't Dana book this?") |
-| Budgets | `GET/POST /admin/budgets` · `POST /admin/budgets/:id/top-ups` `{ amountMinor, memo }` · `POST /admin/budgets/:id/adjustments` |
+| Booking rules | `GET/POST /admin/booking-rules` · `PATCH/DELETE /admin/booking-rules/:id`. `enforcement: 'hard'\|'soft'` (default `hard`). |
+| Approval rules | `GET/POST /admin/approval-rules` `{ name, scope, trigger: 'always'\|'cost_over', thresholdMinor }` (threshold only and always for `cost_over`; approval when the item's price is **above** it) · `PATCH /admin/approval-rules/:id` `{ name?, thresholdMinor? }` (scope and trigger are fixed) · `DELETE` |
+| Policy check | `POST /admin/policy/simulate` `{ userId, draft }` → the preview as that user would see it plus `user: {id, displayName}` ("why can't Dana book this?"). Resources they can't book are still assessed, with a `NO_ACCESS` denial first. Holder names in conflicts only when the caller is an org admin. Writes nothing. |
+| Budgets | `GET /admin/budgets?periodStart` → `BudgetList` of every group · `POST /admin/budgets` `{ groupId, periodStart, amountMinor > 0, memo? }` → 201 `BudgetSummary`: the one allocation (409 `ALREADY_EXISTS` for a second; a period start that doesn't fit the organisation's period → 400) · `POST /admin/budgets/:id/top-ups` `{ amountMinor > 0, memo }` + Idempotency-Key · `POST /admin/budgets/:id/adjustments` `{ amountMinor ≠ 0 (signed), memo }`. All audited (`budget.allocated`, `budget.topped_up`, `budget.adjusted`). Deleting a group with budgets or bookings charged to it → 409. |
 | Bookings | `GET /admin/bookings?resourceId&from&to&status` · `POST /admin/booking-items/:id/cancel` |
 | Calendar | `GET /admin/calendar/connections` · `POST /admin/calendar/connections/:provider/oauth-start` → redirect URL · `GET /admin/calendar/oauth-callback` · `DELETE /admin/calendar/connections/:id` · `PUT /admin/resources/:id/calendar-link` `{ connectionId, externalCalendarId }` · `GET /admin/calendar/sync-status` · `GET /admin/calendar/conflicts` |
 | Reports | `GET /admin/reports/utilisation?from&to&groupBy=resource\|type\|location` · `GET /admin/reports/expenditure?from&to&groupBy=group\|month` · `Accept: text/csv` supported |
-| Audit | `GET /admin/audit-log?entityType&entityId&actorId&from&to` |
+| Audit | `GET /admin/audit-log?entityType&entityId&actorId&action&from&to&limit&cursor` (org_admin) → `{ items: [{ id, createdAt, actor, actorKind, action, entityType, entityId, data }], nextCursor }`, newest first |
 
 ## 9. Platform
 
@@ -138,4 +153,5 @@ All routes are under `/admin`. Roles: `org_admin` for people, budgets and integr
 |---|---|---|---|
 | GET | `/healthz` | none | Process alive |
 | GET | `/readyz` | none | DB reachable, migrations applied |
+| GET | `/api/v1/internal/cron/daily` | `Authorization: Bearer <CRON_SECRET>` | Daily tidy-up (T3.5, ADR-0015): expires overdue holds in every organisation, closes their approval tasks, notifies requesters, and delivers pending outbox events before replying. → `{ job, result: { expired, delivered } }`. Wrong or missing secret → 401; `CRON_SECRET` unset → 404. Correctness never depends on it running. |
 | POST | `/webhooks/calendar/google` | provider channel token | Change notification → schedule incremental busy import. Returns 200 quickly. |

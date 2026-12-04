@@ -18,7 +18,7 @@ IDs are `T<milestone>.<n>`. "Deps" lists tasks that must be done first. M0–M2 
 | T0.7 | **Web skeleton** (`apps/web`): Vite + React 19 + TS, Tailwind 4, shadcn/ui init, React Router, TanStack Query, typed API client using shared schemas (parses responses), Supabase login (magic link), app shell with role-based nav, `/me` on load | T0.2, T0.5 | Logged-out user sees login. After login, the shell shows name and the nav for their roles. API errors show a toast with the message. Vitest + Testing Library test for the nav-by-role function. |
 | T0.8 | **Containers**: multi-stage `apps/api/Dockerfile` (non-root user), `docker-compose.yml` (postgres, api, optional web), `.env.example` with every variable documented and no real values | T0.4 | `docker compose up` → `/readyz` 200 with migrations applied. Image runs as non-root. |
 | T0.9 | ⏸ **Deferred by owner (2026-12-03: "don't worry about git")**. **CI**: GitHub Actions workflow: install (cache), lint, typecheck, unit + integration tests with a Postgres service, build web and api image | T0.1–T0.8 | Workflow file passes locally via `act` or on first push (push only with owner approval). |
-| T0.10 | **Netlify config**: `netlify.toml` for `apps/web` (build command, publish dir, SPA fallback, `/api/*` proxy to `API_ORIGIN`) | T0.7 | `netlify build` (or equivalent local build) produces the site. Not deployed in M0. |
+| T0.10 | ~~**Netlify config**~~ (superseded 2026-12-03 by ADR-0016: the web app goes on Vercel; replaced by `apps/web/vercel.json` in T2.11): `netlify.toml` for `apps/web` (build command, publish dir, SPA fallback, `/api/*` proxy to `API_ORIGIN`) | T0.7 | `netlify build` (or equivalent local build) produces the site. Not deployed in M0. |
 | T0.11 | **Project CLAUDE.md commands** updated to match the real scripts | T0.1–T0.10 | Every command listed in CLAUDE.md runs. |
 
 **M0 prerequisites on the owner's side:**
@@ -34,7 +34,7 @@ Deviations: `.env.example` lives in `docs/ENVIRONMENT.md`, because Claude's perm
 ## M1 — Identity & catalog admin
 
 **Status (2026-12-03): built and verified locally, not deployed.** API 126 tests, shared 24, web 26; lint and typecheck clean; admin and Book flows checked by hand in Chrome against the dev stack. Open items carried forward:
-- T1.2 "deleting a group with budgets → 409" waits for budgets (M4); today a delete removes memberships and grants.
+- T1.2 "deleting a group with budgets → 409": done in M4 (a group with budgets or bookings charged to it → 409).
 - T1.8 Playwright happy path moves to M2 with the Playwright smoke suite (T2.x); the manual run is done.
 - Boolean attribute filters treat an unset field as "no" (`attr.has_screen=false` matches rows without the key).
 
@@ -67,20 +67,30 @@ Deviations: `.env.example` lives in `docs/ENVIRONMENT.md`, because Claude's perm
 | T2.8 | In-app notifications (created via outbox handler) + API | T2.6 | Confirmation notification appears after booking. Read and read-all work. |
 | T2.9 | Booking UI: availability grid, draft (multi-item), live preview, confirm, result; My bookings tabs; modify; cancel | T2.4–T2.7 | US-E1, E2, E4 demonstrable. Conflict at submit shows the conflicting item + alternatives. |
 | T2.10 | Playwright smoke: login → book room + laptop + catering → see in Upcoming → cancel | T2.9 | Runs in CI against compose stack. |
-| T2.11 | First deploy (ADR-0014): Supabase Postgres (`wb_app` role, pooler URL with `pgbouncer=true`, migrations over the direct URL); API on **Vercel Hobby** (Express entry, region next to Supabase, daily cron with `CRON_SECRET`); web on **Netlify** with `/api/*` proxy to Vercel | T2.10 | Smoke test passes against the deployed URLs. Deploying needs the owner's approval and accounts. |
+| T2.11 | First deploy (ADR-0014, ADR-0016): Supabase Postgres (`wb_app` role, pooler URL with `pgbouncer=true`, migrations over the direct URL); **two Vercel Hobby projects in one account**: API (Root Directory `apps/api`, Express entry, region next to Supabase, `CRON_SECRET` set and a `vercel.json` cron calling `/api/v1/internal/cron/daily` once a day, e.g. `0 3 * * *`) and web (Root Directory `apps/web`, `vercel.json` with `/api/*` rewrite to the API project, then SPA fallback); remove `apps/web/netlify.toml`; Supabase Auth redirect URL set to the web project's domain | T2.10 | Smoke test passes against the deployed URLs. Deploying needs the owner's approval and accounts. |
+
+**Status 2026-12-03:** T2.1–T2.9 built and verified locally (API integration tests incl. the 20-way race and pooled race; manual run in Chrome: book room + catering in one request, policy reason shown, change time, notifications, cancel). T2.10 done locally on 2026-12-03: `npm run e2e -w @wb/web` signs in with the test-only sign-in (owner's choice; see ENVIRONMENT.md `E2E_AUTH_JWKS`), books Aurora + 2 laptops + coffee for 4 in one request, sees it in Upcoming and cancels it. It runs against its own `wb_e2e` database and its own ports, uses the installed Chrome, and was shown to fail when cancel is broken. Running it in CI waits for T0.9 (CI deferred). Not done: T2.11 deploy (needs the owner's go-ahead). The submit-time conflict UI (409 with alternatives) is built but was only exercised through API tests, not by hand.
 
 ---
 
 ## M3 — Policy & approvals
-- T3.1 Approval rules table + `policy.requiredApprovals` (always / cost_over / outside_policy; over_budget arrives in M4). No rule for rooms by default, so free rooms confirm instantly (D1). Deps T2.2.
-- T3.2 Soft booking rules → `outside_policy` reason. Deps T2.2.
-- T3.3 `approval_tasks` + create pending items with `hold_expires_at` (D1). Deps T3.1, T2.6.
-- T3.4 Approvals API for **org admins** (D6): queue, approve, reject; self-approval blocked; all-tasks-approved → confirmed; approving an overdue item → 409 and expires it. Deps T3.3. *AC: parallel approve + reject → exactly one wins.*
-- T3.5 Daily job endpoint (`CRON_SECRET`): tidy overdue holds, send expiry notifications, retry outbox (ADR-0015). *AC: with a fake clock, overdue items are expired by the next booking or by the job, whichever comes first. The endpoint refuses calls without the secret.*
-- T3.6 Modify flow with replacement item (D9).
-- T3.7 Policy simulator API + UI.
-- T3.8 Approvals UI + pending status details ("waiting on …").
-- T3.9 Audit log API + UI.
+
+Design: ADR-0017. Deploy (T2.11) waits until after M4 (D29).
+
+| ID | Task | Deps | Acceptance criteria |
+|---|---|---|---|
+| T3.1 | Migration: `approval_rules` (scope, trigger `always`/`cost_over`, threshold), `approval_tasks` (one per item, `reasons` jsonb, decision fields), `booking_items.slot_key` + exclusion constraint with `slot_key WITH <>` | T2.1 | DB tests: a replacement may overlap its own original but not another booking; checks reject bad rows (cost_over without threshold, decided task without decider, rejected without comment); cross-org FKs. |
+| T3.2 | Pure policy: soft booking rules → approval reasons; `requiredApprovals` (always / cost_over); outcome denied / needs_approval / allowed | T2.2 | Table tests: soft vs hard on the same field, every matching approval rule applies, cost exactly at the threshold doesn't trigger. |
+| T3.3 | Create with approvals: pending items with hold `min(+48 h, start)`, one task, admins and requester notified; preview shows `needs_approval` and can submit; lazy expiry also expires tasks and notifies | T3.1, T3.2 | Free room without rules → confirmed (D1). Room with an `always` rule → pending, holds the slot. Overdue hold never blocks and is reported expired. |
+| T3.4 | Approvals API for org admins (D6): queue, approve, reject (comment required) | T3.3 | Parallel approve + reject → exactly one wins. Self-approval → 403. Approving an overdue item → 409 and it expires. Requester notified of each outcome. Non-admin → 403. Cross-tenant → 404. |
+| T3.5 | Daily job `GET /internal/cron/daily` with `CRON_SECRET` (ADR-0015): expire overdue holds across orgs, notify, drain outbox | T3.3 | No or wrong secret → 401; secret unset → endpoint refuses. With a fake clock, an overdue item is expired by whichever comes first, the next booking or the job. |
+| T3.6 | Modify with a replacement item when the change needs approval (D9) | T3.4 | Original stays confirmed until approval; approval cancels the original; rejection leaves it; only one pending change; cancelling the original cancels the change. |
+| T3.7 | Rules admin API + UI: booking rules (hard/soft) and approval rules; policy simulator `POST /admin/policy/simulate` + UI | T3.2 | Simulator shows the preview as the chosen user would see it, including "no access" for resources they can't book. |
+| T3.8 | Approvals UI (queue, approve, reject with comment) + pending details for requesters ("waiting on an org admin", hold end) | T3.4 | Manual run in Chrome; smoke test extended with an approval. |
+| T3.9 | Audit log API (`GET /admin/audit-log`, filters, cursor) + UI | — | Org admins only; cross-tenant test. |
+
+**Status 2026-12-04:** T3.1–T3.9 built and verified locally. API integration tests cover every criterion above (322 API tests in total, incl. parallel approve/reject, same-key replay of a decision, overdue approval → 409 + expiry, changes waiting beside their original, the daily job across organisations and its secret, the simulator and the audit log); three guards were broken on purpose and the tests caught each. The Playwright smoke test now has a second case: the demo employee orders 5 lunch platters (> the seeded €100 rule), the admin approves in the Approvals screen, the employee sees it confirmed. Manual run in Chrome on the dev build: rules page, policy check ("no access" for a car), a 5-hour room booking sent for approval with its reason and hold time, the admin's own request shown without decision buttons, audit log, cancel → approval "Withdrawn". Seed adds a soft rule (rooms over 4 h) and an approval rule (catering over €100).
+Known gaps, not blocking: opening hours and an approval rule's threshold can only be edited through the API; an admin override that bumps a booking does not also withdraw that booking's pending change; for pooled resources a pending change and its original both count against other people's capacity until decided (conservative). The daily cron entry is added with the deploy (T2.11).
 
 ## M4 — Budgets
 - T4.1 `budgets`, `budget_ledger` (no UPDATE/DELETE grant), `budget_balances` view.
@@ -90,6 +100,10 @@ Deviations: `.env.example` lives in `docs/ENVIRONMENT.md`, because Claude's perm
 - T4.5 Budget admin API + UI (allocate per period, top-ups, ledger).
 - T4.6 Employee budget page + BudgetMeter in preview.
 
+Design: ADR-0018 (who pays; no budget = €0, owner's choice 2026-12-04; top-up on approval; lock order).
+
+**Status 2026-12-04:** T4.1–T4.6 built and verified locally. Migration `20261206090000_budgets` (budgets, append-only ledger, `budget_balances` view, CHECKs, one allocation per budget), each rule tested against the database. API tests cover charging on create, over budget (preview, pending, approval tops up exactly the shortfall), counting items in order, €0 when there is no budget, no paying group → 422, reject/cancel/expiry releases, cancel refunds, changes in place and side by side, bumps, two parallel bookings against one budget, the admin API (allocate once, idempotent top-ups, signed adjustments, ledger), who may see what, cross-tenant 404s, and group deletion → 409. The randomised test (500 operations, seeds 20261204, 1, 7, 99) reconciles every budget to the cent; breaking the cancel refund or the approval top-up on purpose makes it fail. Playwright smoke now also checks the budget impact on the draft, the budget line on the approval card and the employee Budgets page. Manual run in Chrome on the dev build: employee Budgets page, admin Budgets tab (ledger, a period without budgets offering Allocate). Seed allocates €2,000 per group for this period and the next two.
+Known gaps, not blocking: legacy priced bookings made before M4 have no budget and are never charged or refunded; an admin can only change a draft's paying group to one of their own groups; the approval queue shows each item's budget but not how several waiting items add up.
 ## M5 — AI assistant
 - T5.1 Shared Zod: `AssistantReply` blocks, tool arg schemas; JSON Schema generation verified against current OpenAI strict-mode requirements.
 - T5.2 Proposals table + service (create/confirm/discard/expire), confirm → `booking.service.createRequest`.

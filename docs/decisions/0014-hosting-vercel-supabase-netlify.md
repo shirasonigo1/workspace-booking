@@ -1,6 +1,6 @@
 # ADR-0014: API on Vercel, Postgres on Supabase, web on Netlify
 
-**Status:** Accepted · 2026-12-03 · Supersedes ADR-0012 (product decision D23)
+**Status:** Accepted · 2026-12-03 · Supersedes ADR-0012 (product decision D23). **The web part (Netlify) is superseded by [ADR-0016](0016-web-on-vercel.md)**: the web app is on Vercel too.
 
 ## Context
 The owner chose Supabase Postgres for the database and Vercel for the API. Netlify remains the frontend host from the original brief. We checked the hosts' docs on 2026-12-03:

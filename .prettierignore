@@ -1,0 +1,7 @@
+node_modules
+dist
+apps/api/server.mjs
+apps/api/src/generated
+apps/api/prisma/migrations
+package-lock.json
+**/*.md

@@ -2,7 +2,7 @@
 
 AI-powered workplace resource booking (rooms, cars, equipment, catering). npm-workspaces monorepo with a modular-monolith API.
 
-**Spec status:** Product decisions D1–D27 were recorded on 2026-12-03 (`docs/PRODUCT.md` §7). Key ones that shape code: free rooms confirm instantly (D1); org admins can bump (D2); no buffers (D3); org admins approve and there is no `approver` role (D6); calendar and invites use a **mock Google adapter** (D16, D18); API on **Vercel Hobby**, DB on **Supabase**, web on **Netlify** (ADR-0014); no frequent cron, so nothing may rely on a background job for correctness (ADR-0015). If code needs different behaviour, flag it and record a new dated decision.
+**Spec status:** Product decisions D1–D28 were recorded on 2026-12-03 (`docs/PRODUCT.md` §7). Key ones that shape code: free rooms confirm instantly (D1); org admins can bump (D2); no buffers (D3); org admins approve and there is no `approver` role (D6); calendar and invites use a **mock Google adapter** (D16, D18); API and web on **Vercel Hobby** (two projects, web proxies `/api`), DB on **Supabase** (ADR-0014, ADR-0016); no frequent cron, so nothing may rely on a background job for correctness (ADR-0015). If code needs different behaviour, flag it and record a new dated decision.
 
 ## Read first
 - `docs/ARCHITECTURE.md`: modules, boundaries, data flows
@@ -28,6 +28,7 @@ npm run db:migrate             # prisma migrate dev (needs MIGRATION_DATABASE_UR
 npm run db:seed                # demo org; SEED_ADMIN_EMAIL becomes org_admin
 npm run dev                    # api :3000 + web :5173 (Vite proxies /api)
 npm run lint && npm run typecheck && npm test
+npm run e2e -w @wb/web         # Playwright smoke test: own API :3100 + web :5174 on the wb_e2e DB (wiped each run), installed Chrome
 docker compose --profile full up -d --build   # db + migrate + api container
 ```
 - New migration: `cd apps/api && npx prisma migrate dev --create-only --name <name>`, append the hand-written SQL, then `npx prisma migrate dev`.

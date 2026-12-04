@@ -178,11 +178,13 @@ Decided by the product owner on **2026-12-03**. "Owner's words" quotes the answe
 | ID | Decision |
 |---|---|
 | D22 | Supabase Auth (email magic link). No enterprise SSO. |
-| D23 | **API on Vercel** (Express as a Vercel Function, **Hobby plan**). **Database on Supabase Postgres**. **Web app on Netlify**, proxying `/api/*` to Vercel. Hobby allows at most daily scheduled jobs, so background work is designed not to depend on frequent cron (ADR-0015). See ADR-0014. |
+| D23 | **API on Vercel** (Express as a Vercel Function, **Hobby plan**). **Database on Supabase Postgres**. ~~Web app on Netlify~~ (superseded by D28), proxying `/api/*` to Vercel. Hobby allows at most daily scheduled jobs, so background work is designed not to depend on frequent cron (ADR-0015). See ADR-0014. |
 | D24 | **One organisation for now.** The data model keeps `org_id` and the isolation rules (ADR-0005), because they're already built and cheap to keep. There's no organisation sign-up flow, and the organisation is created by the seed. |
 | D25 | Data residency, GDPR and transcript retention: **nothing implemented now** (owner: "just mock, do nothing now"). Transcripts are stored, with no retention job. Revisit before real users. |
 | D26 | Email via **Google** (Gmail / Google Workspace). Built behind an `EmailSender` interface. Development uses a console/mock sender, and the Gmail adapter comes with M7. |
 | D27 | Project name `workspace-booking`. |
+| D28 | 2026-12-03: **Web app on Vercel too**, no Netlify. Two Vercel projects (web, API) in one account; the web project proxies `/api/*` to the API project (ADR-0016). Replaces the Netlify part of D23. |
+| D29 | 2026-12-03: **First deploy moves to after M4** (owner: "the deploy will wait after M4"). M2 is done locally; T2.11 runs once M4 is complete. |
 
 ## 8. Success measures [R]
 - 80% of bookings completed in under 60 seconds (manual) / 3 turns (assistant).

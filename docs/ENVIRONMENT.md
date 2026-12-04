@@ -52,6 +52,9 @@ SEED_ADMIN_EMAIL=
 | `AUTH_AUDIENCE` | api | no (`authenticated`) | |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` | web | yes | browser-visible |
 | `SEED_ADMIN_EMAIL` | seed | yes for seed | your login email |
+| `E2E_AUTH_JWKS` | api | **never set it yourself** | Test-only sign-in for the Playwright smoke test, set by `apps/web/playwright.config.ts` for its own API process. A public JWK set; tokens signed by the run's private key are accepted **instead of** Supabase tokens. The API refuses to start with it unless `NODE_ENV` isn't `production`, `VERCEL` is unset, and `DATABASE_URL` is a local database (`localhost`, `127.0.0.1`, `[::1]` or compose `db`) whose name ends in `_e2e`. |
+| `VERCEL` | api | set by Vercel | used only to refuse `E2E_AUTH_JWKS` on Vercel |
+| `CRON_SECRET` | api | no | At least 32 characters. Enables `GET /api/v1/internal/cron/daily` (T3.5), which must be called with `Authorization: Bearer <CRON_SECRET>`; Vercel Cron sends this header itself when the variable is set on the project. Unset or empty → the endpoint answers 404. Generate one with `openssl rand -hex 32`; never commit it. |
 
 ## Supabase setup checklist
 1. Create a project, ideally in an EU region (D25 working assumption).

@@ -1,0 +1,602 @@
+// See docs/DATABASE.md. Constraints Prisma cannot express are hand-written in the migration SQL
+// and each has a test (ADR-0003). Every tenant table has org_id and composite FKs (ADR-0005).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum BudgetPeriod {
+  monthly
+  quarterly
+  annual
+
+  @@map("budget_period")
+}
+
+enum Role {
+  employee
+  resource_admin
+  org_admin
+
+  @@map("role")
+}
+
+enum UserStatus {
+  invited
+  active
+  deactivated
+
+  @@map("user_status")
+}
+
+model Organization {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  name         String
+  slug         String       @unique
+  timezone     String
+  currency     String       @db.Char(3)
+  budgetPeriod BudgetPeriod @default(monthly) @map("budget_period")
+  holdHours    Int          @default(48) @map("hold_hours")
+  settings     Json         @default("{}")
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users         User[]
+  groups        Group[]
+  locations     Location[]
+  resourceTypes ResourceType[]
+  auditLog      AuditLog[]
+  bookingRules  BookingRule[]
+  approvalRules ApprovalRule[]
+  approvalTasks ApprovalTask[]
+  outboxEvents  OutboxEvent[]
+  budgets       Budget[]
+  budgetLedger  BudgetLedgerEntry[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String     @id @default(uuid(7)) @db.Uuid
+  orgId          String     @map("org_id") @db.Uuid
+  authSubject    String?    @unique @map("auth_subject")
+  email          String     @db.Citext
+  displayName    String     @map("display_name")
+  status         UserStatus @default(invited)
+  primaryGroupId String?    @map("primary_group_id") @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org             Organization        @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  primaryGroup    Group?              @relation("PrimaryGroup", fields: [orgId, primaryGroupId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  roles           UserRole[]
+  memberships     GroupMember[]
+  auditEntries    AuditLog[]
+  requests        BookingRequest[]
+  cancelled       BookingItem[]       @relation("CancelledBy")
+  decided         ApprovalTask[]      @relation("ApprovalDecider")
+  notifications   Notification[]
+  idempotencyKeys IdempotencyKey[]
+  ledgerEntries   BudgetLedgerEntry[]
+
+  @@unique([orgId, id])
+  @@unique([orgId, email])
+  @@map("users")
+}
+
+model UserRole {
+  orgId     String   @map("org_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  role      Role
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [orgId, userId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([orgId, userId, role])
+  @@map("user_roles")
+}
+
+model Group {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  orgId       String   @map("org_id") @db.Uuid
+  name        String
+  description String   @default("")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org            Organization     @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  members        GroupMember[]
+  primaryOfUsers User[]           @relation("PrimaryGroup")
+  accessGrants   AccessGrant[]
+  budgets        Budget[]
+  fundedRequests BookingRequest[]
+
+  @@unique([orgId, id])
+  @@unique([orgId, name])
+  @@map("groups")
+}
+
+model GroupMember {
+  orgId     String   @map("org_id") @db.Uuid
+  groupId   String   @map("group_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group Group @relation(fields: [orgId, groupId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  user  User  @relation(fields: [orgId, userId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([orgId, groupId, userId])
+  @@map("group_members")
+}
+
+enum BookingMode {
+  exclusive
+  pooled
+  order
+
+  @@map("booking_mode")
+}
+
+enum PriceModel {
+  free
+  per_booking
+  per_hour
+  per_unit
+
+  @@map("price_model")
+}
+
+enum ResourceStatus {
+  active
+  inactive
+
+  @@map("resource_status")
+}
+
+enum ActorKind {
+  user
+  assistant
+  system
+
+  @@map("actor_kind")
+}
+
+model Location {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  orgId     String   @map("org_id") @db.Uuid
+  name      String
+  address   String   @default("")
+  timezone  String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org           Organization   @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  resources     Resource[]
+  accessGrants  AccessGrant[]
+  bookingRules  BookingRule[]
+  approvalRules ApprovalRule[]
+
+  @@unique([orgId, id])
+  @@unique([orgId, name])
+  @@map("locations")
+}
+
+model ResourceType {
+  id              String      @id @default(uuid(7)) @db.Uuid
+  orgId           String      @map("org_id") @db.Uuid
+  key             String
+  name            String
+  bookingMode     BookingMode @map("booking_mode")
+  attributeSchema Json        @default("[]") @map("attribute_schema")
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org           Organization   @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  resources     Resource[]
+  accessGrants  AccessGrant[]
+  bookingRules  BookingRule[]
+  approvalRules ApprovalRule[]
+
+  @@unique([orgId, id])
+  @@unique([orgId, key])
+  @@map("resource_types")
+}
+
+model Resource {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  orgId          String         @map("org_id") @db.Uuid
+  resourceTypeId String         @map("resource_type_id") @db.Uuid
+  locationId     String?        @map("location_id") @db.Uuid
+  name           String
+  description    String         @default("")
+  attributes     Json           @default("{}")
+  capacity       Int?
+  quantity       Int            @default(1)
+  timezone       String?
+  priceModel     PriceModel     @default(free) @map("price_model")
+  unitPriceMinor BigInt         @default(0) @map("unit_price_minor")
+  status         ResourceStatus @default(active)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  type          ResourceType        @relation(fields: [orgId, resourceTypeId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  location      Location?           @relation(fields: [orgId, locationId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  accessGrants  AccessGrant[]
+  bookingRules  BookingRule[]
+  approvalRules ApprovalRule[]
+  bookingItems  BookingItem[]
+  busyBlocks    ExternalBusyBlock[]
+
+  @@unique([orgId, id])
+  @@unique([orgId, name])
+  @@index([orgId, resourceTypeId, locationId])
+  @@map("resources")
+}
+
+/// Allow-only grant from a group to exactly one scope (D19). CHECK and uniqueness are hand-written SQL.
+model AccessGrant {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  groupId        String   @map("group_id") @db.Uuid
+  resourceTypeId String?  @map("resource_type_id") @db.Uuid
+  locationId     String?  @map("location_id") @db.Uuid
+  resourceId     String?  @map("resource_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group        Group         @relation(fields: [orgId, groupId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  resourceType ResourceType? @relation(fields: [orgId, resourceTypeId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  location     Location?     @relation(fields: [orgId, locationId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  resource     Resource?     @relation(fields: [orgId, resourceId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([orgId, id])
+  @@index([orgId, groupId])
+  @@map("access_grants")
+}
+
+/// Append-only (the app role has no UPDATE/DELETE; hand-written SQL).
+model AuditLog {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  actorUserId String?   @map("actor_user_id") @db.Uuid
+  actorKind   ActorKind @map("actor_kind")
+  action      String
+  entityType  String    @map("entity_type")
+  entityId    String?   @map("entity_id") @db.Uuid
+  data        Json      @default("{}")
+  requestId   String?   @map("request_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  org   Organization @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User?        @relation(fields: [orgId, actorUserId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([orgId, createdAt])
+  @@index([orgId, entityType, entityId])
+  @@map("audit_log")
+}
+
+// ---------------------------------------------------------------- M2: booking
+
+enum BookingItemStatus {
+  pending_approval
+  confirmed
+  rejected
+  expired
+  cancelled
+
+  @@map("booking_item_status")
+}
+
+enum BookingSource {
+  manual
+  assistant
+
+  @@map("booking_source")
+}
+
+enum RuleEnforcement {
+  hard
+  soft
+
+  @@map("rule_enforcement")
+}
+
+enum OutboxStatus {
+  pending
+  done
+  dead
+
+  @@map("outbox_status")
+}
+
+/// Booking constraints. Scope: one of type / location / resource, or none for the whole organisation.
+/// Per field, the most specific matching rule wins (resource > location > type > organisation).
+model BookingRule {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  orgId            String          @map("org_id") @db.Uuid
+  name             String
+  resourceTypeId   String?         @map("resource_type_id") @db.Uuid
+  locationId       String?         @map("location_id") @db.Uuid
+  resourceId       String?         @map("resource_id") @db.Uuid
+  minLeadMinutes   Int?            @map("min_lead_minutes")
+  maxLeadDays      Int?            @map("max_lead_days")
+  minDurationMin   Int?            @map("min_duration_min")
+  maxDurationMin   Int?            @map("max_duration_min")
+  /// { mon: { open: "08:00", close: "18:00" }, ... } in the resource's time zone. A missing day is closed.
+  openingHours     Json?           @map("opening_hours")
+  maxActivePerUser Int?            @map("max_active_per_user")
+  enforcement      RuleEnforcement @default(hard)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  resourceType ResourceType? @relation(fields: [orgId, resourceTypeId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  location     Location?     @relation(fields: [orgId, locationId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  resource     Resource?     @relation(fields: [orgId, resourceId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([orgId, id])
+  @@unique([orgId, name])
+  @@map("booking_rules")
+}
+
+/// What the user submitted. Its status is derived from its items and not stored.
+model BookingRequest {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  orgId          String        @map("org_id") @db.Uuid
+  requesterId    String        @map("requester_id") @db.Uuid
+  /// The group that pays for its priced items (ADR-0018). Null when nothing is priced.
+  fundingGroupId String?       @map("funding_group_id") @db.Uuid
+  title          String
+  notes          String        @default("")
+  source         BookingSource @default(manual)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  requester    User          @relation(fields: [orgId, requesterId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  fundingGroup Group?        @relation(fields: [orgId, fundingGroupId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  items        BookingItem[]
+
+  @@unique([orgId, id])
+  @@index([orgId, requesterId, createdAt(sort: Desc)])
+  @@map("booking_requests")
+}
+
+/// One resource for one time range. Overlap of holding exclusive items is prevented by an EXCLUDE
+/// constraint on tstzrange(starts_at, ends_at, '[)') (hand-written, ADR-0007).
+model BookingItem {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  orgId          String            @map("org_id") @db.Uuid
+  requestId      String            @map("request_id") @db.Uuid
+  resourceId     String            @map("resource_id") @db.Uuid
+  bookingMode    BookingMode       @map("booking_mode")
+  startsAt       DateTime          @map("starts_at") @db.Timestamptz(6)
+  endsAt         DateTime          @map("ends_at") @db.Timestamptz(6)
+  quantity       Int               @default(1)
+  status         BookingItemStatus
+  priceMinor     BigInt            @default(0) @map("price_minor")
+  /// The budget this item is charged to (ADR-0018); null for free items.
+  budgetId       String?           @map("budget_id") @db.Uuid
+  holdExpiresAt  DateTime?         @map("hold_expires_at") @db.Timestamptz(6)
+  replacesItemId String?           @map("replaces_item_id") @db.Uuid
+  /// Shared by an item and its pending change (ADR-0017), so only they may overlap each other.
+  slotKey        String            @default(uuid()) @map("slot_key") @db.Uuid
+  cancelledAt    DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason   String?           @map("cancel_reason")
+  cancelledById  String?           @map("cancelled_by_id") @db.Uuid
+  version        Int               @default(1)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  request     BookingRequest      @relation(fields: [orgId, requestId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  resource    Resource            @relation(fields: [orgId, resourceId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  replaces    BookingItem?        @relation("Replaces", fields: [orgId, replacesItemId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  replacedBy  BookingItem[]       @relation("Replaces")
+  cancelledBy User?               @relation("CancelledBy", fields: [orgId, cancelledById], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  approval    ApprovalTask?
+  budget      Budget?             @relation(fields: [orgId, budgetId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  ledger      BudgetLedgerEntry[]
+
+  @@unique([orgId, id])
+  @@index([orgId, resourceId, startsAt])
+  @@index([orgId, budgetId])
+  @@index([orgId, requestId])
+  @@index([orgId, status, holdExpiresAt])
+  @@map("booking_items")
+}
+
+/// Busy times imported from a linked calendar (M6). Block availability of the resource.
+model ExternalBusyBlock {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  orgId      String   @map("org_id") @db.Uuid
+  resourceId String   @map("resource_id") @db.Uuid
+  startsAt   DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt     DateTime @map("ends_at") @db.Timestamptz(6)
+  source     String
+  externalId String   @map("external_id")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  resource Resource @relation(fields: [orgId, resourceId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([orgId, resourceId, source, externalId])
+  @@index([orgId, resourceId, startsAt])
+  @@map("external_busy_blocks")
+}
+
+/// Replays of a successful request return the stored response (API.md §1).
+model IdempotencyKey {
+  orgId       String   @map("org_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  key         String
+  requestHash String   @map("request_hash")
+  statusCode  Int      @map("status_code")
+  response    Json
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [orgId, userId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([orgId, userId, key])
+  @@map("idempotency_keys")
+}
+
+model Notification {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  orgId     String    @map("org_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  kind      String
+  payload   Json      @default("{}")
+  readAt    DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [orgId, userId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([orgId, id])
+  @@index([orgId, userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+/// Side effects written in the business transaction and delivered after commit (ADR-0009, ADR-0015).
+model OutboxEvent {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  orgId         String       @map("org_id") @db.Uuid
+  topic         String
+  payload       Json         @default("{}")
+  dedupeKey     String?      @map("dedupe_key")
+  status        OutboxStatus @default(pending)
+  attempts      Int          @default(0)
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lastError     String?      @map("last_error")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([orgId, dedupeKey])
+  @@index([status, nextAttemptAt])
+  @@map("outbox_events")
+}
+
+enum ApprovalTrigger {
+  always
+  cost_over
+
+  @@map("approval_trigger")
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+  expired
+  cancelled
+
+  @@map("approval_status")
+}
+
+/// When an item needs an org admin's approval (D7, ADR-0017). Every matching rule applies.
+model ApprovalRule {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  orgId          String          @map("org_id") @db.Uuid
+  name           String
+  resourceTypeId String?         @map("resource_type_id") @db.Uuid
+  locationId     String?         @map("location_id") @db.Uuid
+  resourceId     String?         @map("resource_id") @db.Uuid
+  trigger        ApprovalTrigger
+  /// cost_over: approval needed when the item price is above this (minor units).
+  thresholdMinor BigInt?         @map("threshold_minor")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  resourceType ResourceType? @relation(fields: [orgId, resourceTypeId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  location     Location?     @relation(fields: [orgId, locationId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  resource     Resource?     @relation(fields: [orgId, resourceId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([orgId, id])
+  @@unique([orgId, name])
+  @@map("approval_rules")
+}
+
+/// One per booking item that needs approval (ADR-0017). Any org admin but the requester decides (D6).
+model ApprovalTask {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  orgId         String         @map("org_id") @db.Uuid
+  bookingItemId String         @map("booking_item_id") @db.Uuid
+  status        ApprovalStatus @default(pending)
+  /// PolicyReason[] with effect needs_approval: why an admin must decide.
+  reasons       Json
+  decidedById   String?        @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?      @map("decided_at") @db.Timestamptz(6)
+  comment       String?
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  item      BookingItem  @relation(fields: [orgId, bookingItemId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  decidedBy User?        @relation("ApprovalDecider", fields: [orgId, decidedById], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([orgId, id])
+  @@unique([orgId, bookingItemId])
+  @@index([orgId, status, createdAt])
+  @@map("approval_tasks")
+}
+
+// ---------------------------------------------------------------- M4: budgets (ADR-0008, ADR-0018)
+
+enum LedgerKind {
+  allocation
+  top_up
+  reserve
+  release_reservation
+  commit
+  refund
+  adjustment
+
+  @@map("ledger_kind")
+}
+
+/// One per group and period (D10, D11). Balances come from the ledger (view budget_balances).
+model Budget {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  orgId       String   @map("org_id") @db.Uuid
+  groupId     String   @map("group_id") @db.Uuid
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd   DateTime @map("period_end") @db.Date
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  org    Organization        @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  group  Group               @relation(fields: [orgId, groupId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  ledger BudgetLedgerEntry[]
+  items  BookingItem[]
+
+  @@unique([orgId, id])
+  @@unique([orgId, groupId, periodStart])
+  @@map("budgets")
+}
+
+/// Append-only (the app role has no UPDATE/DELETE; hand-written SQL). amount_minor > 0, except a
+/// signed adjustment.
+model BudgetLedgerEntry {
+  id            String     @id @default(uuid(7)) @db.Uuid
+  orgId         String     @map("org_id") @db.Uuid
+  budgetId      String     @map("budget_id") @db.Uuid
+  bookingItemId String?    @map("booking_item_id") @db.Uuid
+  kind          LedgerKind
+  amountMinor   BigInt     @map("amount_minor")
+  createdById   String?    @map("created_by_id") @db.Uuid
+  actorKind     ActorKind  @map("actor_kind")
+  memo          String     @default("")
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  budget    Budget       @relation(fields: [orgId, budgetId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  item      BookingItem? @relation(fields: [orgId, bookingItemId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User?        @relation(fields: [orgId, createdById], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([orgId, id])
+  @@index([orgId, budgetId, createdAt])
+  @@index([orgId, bookingItemId])
+  @@map("budget_ledger")
+}

@@ -18,5 +18,8 @@ All ADRs below are **Proposed** until the specification is approved. A changed d
 | [0011](0011-structured-ui-blocks.md) | Structured UI blocks shared by AI and manual flows | Proposed |
 | [0012](0012-hosting.md) | Netlify frontend, containerised API, managed Postgres | Superseded by 0014 |
 | [0013](0013-testing-strategy.md) | Testing strategy | Proposed |
-| [0014](0014-hosting-vercel-supabase-netlify.md) | API on Vercel, Postgres on Supabase, web on Netlify | Accepted |
+| [0014](0014-hosting-vercel-supabase-netlify.md) | API on Vercel, Postgres on Supabase, web on Netlify | Accepted (web part superseded by 0016) |
 | [0015](0015-background-work-without-frequent-cron.md) | Background work without frequent cron | Accepted |
+| [0016](0016-web-on-vercel.md) | Web app on Vercel too (replaces Netlify) | Accepted |
+| [0017](0017-approval-model.md) | Approval model: one approval per item, soft rules need approval, side-by-side changes | Accepted |
+| [0018](0018-budget-charging.md) | Which budget pays; no budget means €0; lock order | Accepted |
