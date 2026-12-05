@@ -64,6 +64,13 @@ const EnvSchema = z
       .min(32, 'CRON_SECRET must be at least 32 characters')
       .optional()
       .or(z.literal('').transform(() => undefined)),
+    /** The assistant (M5) runs only when both are set; there is no default model (T5.8 picks one). */
+    OPENAI_API_KEY: z.string().optional(),
+    OPENAI_MODEL: z.string().optional(),
+    OPENAI_REASONING_EFFORT: z
+      .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
   })
   .superRefine((env, ctx) => {
     if (!env.E2E_AUTH_JWKS) return;
@@ -99,6 +106,16 @@ const EnvSchema = z
       logLevel: env.LOG_LEVEL,
       databaseUrl: env.DATABASE_URL,
       cronSecret: env.CRON_SECRET ?? null,
+      openai:
+        env.OPENAI_API_KEY && env.OPENAI_MODEL
+          ? {
+              apiKey: env.OPENAI_API_KEY,
+              model: env.OPENAI_MODEL,
+              reasoningEffort: env.OPENAI_REASONING_EFFORT ?? null,
+            }
+          : null,
+      /** Only one of the two is set: the app starts, without the assistant, and says why. */
+      openaiHalfSet: !env.OPENAI_API_KEY !== !env.OPENAI_MODEL,
       auth: {
         issuer: `${base}/auth/v1`,
         audience: env.AUTH_AUDIENCE,

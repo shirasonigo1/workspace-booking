@@ -339,3 +339,43 @@ export function outcomeOf(reasons: PolicyReason[]): Outcome {
   if (reasons.some((r) => r.effect === 'deny')) return 'denied';
   return reasons.length > 0 ? 'needs_approval' : 'allowed';
 }
+
+/**
+ * The rules that apply to one resource, resolved as a booking would resolve them (T5.3,
+ * `explain_policy`): per field the most specific hard and soft rule, and every matching approval
+ * rule. Pure; the assistant phrases it but never computes it.
+ */
+export function explainRules(input: {
+  target: RuleTarget;
+  rules: RuleRow[];
+  approvalRules: ApprovalRuleRow[];
+  currency: string;
+}) {
+  const values = (enforcement: RuleRow['enforcement']) => {
+    const eff = effectiveRules(
+      input.rules.filter((r) => r.enforcement === enforcement),
+      input.target,
+    );
+    return Object.fromEntries(
+      Object.entries(eff).map(([field, e]) => [field, { value: e.value, rule: e.rule.name }]),
+    );
+  };
+  return {
+    /** Breaking one of these refuses the booking. */
+    hard: values('hard'),
+    /** Breaking one of these sends the booking to an org admin for approval. */
+    soft: values('soft'),
+    approvals: input.approvalRules
+      .filter((r) => specificity(r as unknown as RuleRow, input.target) >= 0)
+      .map((r) =>
+        r.trigger === 'always'
+          ? { rule: r.name, when: 'always' as const }
+          : {
+              rule: r.name,
+              when: 'cost_over' as const,
+              threshold: formatMinor(r.thresholdMinor ?? 0n, input.currency),
+            },
+      ),
+  };
+}
+export type PolicyExplanation = ReturnType<typeof explainRules>;

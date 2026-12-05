@@ -20,7 +20,13 @@ import { Prisma } from '../../generated/prisma/client';
 import { alreadyExists, notFound, validationFailed } from '../../platform/errors';
 import { recordAudit } from '../audit/service';
 import { bookableScope, type BookableScope, type GrantRow } from './access';
-import type { ApprovalRuleRow, RuleRow } from './rules';
+import {
+  type ApprovalRuleRow,
+  explainRules,
+  type PolicyExplanation,
+  type RuleRow,
+  type RuleTarget,
+} from './rules';
 import { policyRepository } from './repository';
 
 function scopeOf(g: GrantRow): GrantScope {
@@ -317,7 +323,21 @@ export function policyService(db: Db) {
     });
   }
 
+  /** The rules that apply to one resource, for the assistant's explain_policy tool (T5.3). */
+  async function explainForResource(
+    ctx: RequestContext,
+    target: RuleTarget,
+    currency: string,
+  ): Promise<PolicyExplanation> {
+    const [rules, approvalRules] = await Promise.all([
+      rulesForOrg(ctx.orgId),
+      approvalRulesForOrg(ctx.orgId),
+    ]);
+    return explainRules({ target, rules, approvalRules, currency });
+  }
+
   return {
+    explainForResource,
     getBookableScope,
     listGrants,
     createGrant,

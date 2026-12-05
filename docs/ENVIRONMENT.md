@@ -27,6 +27,14 @@ SUPABASE_JWKS_URL=
 # Supabase user access tokens use the audience "authenticated".
 AUTH_AUDIENCE=authenticated
 
+# --- Assistant (M5). Both set → on; either missing → off (the API still starts, with a warning) ---
+# Server-side only. Never put it in a VITE_ variable.
+OPENAI_API_KEY=
+# No default: the model is chosen with the eval set (T5.8). Set one to try the assistant.
+OPENAI_MODEL=
+# Optional: none | minimal | low | medium | high | xhigh | max (what the model supports).
+OPENAI_REASONING_EFFORT=
+
 # --- Web app (sent to the browser: publishable values only) ---
 VITE_SUPABASE_URL=
 # The publishable (anon) key. NEVER put the secret / service_role key here.
@@ -54,6 +62,9 @@ SEED_ADMIN_EMAIL=
 | `SEED_ADMIN_EMAIL` | seed | yes for seed | your login email |
 | `E2E_AUTH_JWKS` | api | **never set it yourself** | Test-only sign-in for the Playwright smoke test, set by `apps/web/playwright.config.ts` for its own API process. A public JWK set; tokens signed by the run's private key are accepted **instead of** Supabase tokens. The API refuses to start with it unless `NODE_ENV` isn't `production`, `VERCEL` is unset, and `DATABASE_URL` is a local database (`localhost`, `127.0.0.1`, `[::1]` or compose `db`) whose name ends in `_e2e`. |
 | `VERCEL` | api | set by Vercel | used only to refuse `E2E_AUTH_JWKS` on Vercel |
+| `OPENAI_API_KEY` | api | for the assistant | Secret. Set it on the **API** Vercel project only, never the web project. Calls cost money. |
+| `OPENAI_MODEL` | api | for the assistant | A Responses API model with function calling and structured outputs. No default until T5.8 records the choice in an ADR. |
+| `OPENAI_REASONING_EFFORT` | api | no | Passed as `reasoning.effort`; leave empty for the model's default. Some models refuse some values (e.g. `none`). |
 | `CRON_SECRET` | api | no | At least 32 characters. Enables `GET /api/v1/internal/cron/daily` (T3.5), which must be called with `Authorization: Bearer <CRON_SECRET>`; Vercel Cron sends this header itself when the variable is set on the project. Unset or empty → the endpoint answers 404. Generate one with `openssl rand -hex 32`; never commit it. |
 
 ## Supabase setup checklist

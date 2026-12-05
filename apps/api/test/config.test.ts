@@ -7,6 +7,19 @@ const valid = {
 };
 
 describe('loadConfig', () => {
+  it('the assistant is on only with both OPENAI_API_KEY and OPENAI_MODEL; half set is not fatal', () => {
+    expect(loadConfig(valid)).toMatchObject({ openai: null, openaiHalfSet: false });
+    expect(loadConfig({ ...valid, OPENAI_API_KEY: 'sk-test' })).toMatchObject({
+      openai: null,
+      openaiHalfSet: true,
+    });
+    expect(loadConfig({ ...valid, OPENAI_MODEL: 'some-model' }).openaiHalfSet).toBe(true);
+    expect(
+      loadConfig({ ...valid, OPENAI_API_KEY: 'sk-test', OPENAI_MODEL: 'some-model' }).openai,
+    ).toEqual({ apiKey: 'sk-test', model: 'some-model', reasoningEffort: null });
+    expect(() => loadConfig({ ...valid, OPENAI_REASONING_EFFORT: 'extreme' })).toThrow(ConfigError);
+  });
+
   it('derives issuer and JWKS URL from SUPABASE_URL', () => {
     const c = loadConfig(valid);
     expect(c.auth.issuer).toBe('https://abc.supabase.co/auth/v1');

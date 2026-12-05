@@ -63,6 +63,9 @@ export function auditService(db: Db) {
       nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdAt, last.id) : null,
     };
   }
-  return { list };
+  /** For callers with no transaction of their own, e.g. the assistant's tool calls (AI_DESIGN §1). */
+  const record = (ctx: RequestContext, entry: AuditEntry) => recordAudit(db, ctx, entry);
+
+  return { list, record };
 }
 export type AuditService = ReturnType<typeof auditService>;

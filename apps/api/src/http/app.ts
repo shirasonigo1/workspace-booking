@@ -19,6 +19,7 @@ import { createAuditModule } from '../modules/audit';
 import { approvalsRoutes, createApprovalsModule } from '../modules/approvals';
 import { budgetRoutes, createBudgetModule } from '../modules/budget';
 import { createConversationsModule } from '../modules/conversations';
+import { createAssistantModule, type ModelClient } from '../modules/assistant';
 import { type Clock, systemClock } from '../platform/clock';
 import { type Background, createOutbox, detachedBackground } from '../platform/outbox';
 
@@ -32,6 +33,8 @@ export interface AppDeps {
   background?: Background;
   /** Bearer secret for /internal/cron/* (T3.5); null disables those routes. */
   cronSecret?: string | null;
+  /** The assistant's model (OPENAI_*); null or absent → no assistant. Tests pass a scripted fake. */
+  assistantModel?: ModelClient | null;
 }
 
 export function createApp({
@@ -42,6 +45,7 @@ export function createApp({
   clock = systemClock,
   background,
   cronSecret = null,
+  assistantModel = null,
 }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -87,8 +91,24 @@ export function createApp({
     afterCommit: () => runLater(async () => void (await outbox.drain())),
   });
   const conversations = createConversationsModule({ db, clock, booking: booking.service });
-  // Services with no route of their own yet (proposals are made by assistant tools, T5.3), for tests.
-  app.locals.services = { conversations: conversations.service };
+  const audit = createAuditModule(db);
+  const assistant = createAssistantModule({
+    catalog: catalog.service,
+    booking: booking.service,
+    budget: budget.service,
+    policy: policy.service,
+    conversations: conversations.service,
+    audit: audit.service,
+    model: assistantModel,
+    clock,
+    logger,
+  });
+  // Services with no route of their own yet (the message endpoint comes with T5.6), for tests.
+  app.locals.services = {
+    conversations: conversations.service,
+    assistantTools: assistant.tools,
+    orchestrator: assistant.orchestrator,
+  };
 
   const api = express.Router();
   // Before authenticate: the scheduler has its own secret, not a user token.
@@ -112,7 +132,7 @@ export function createApp({
   api.use(booking.routes);
   api.use(approvalsRoutes(booking.service));
   api.use(budgetRoutes(budget.service));
-  api.use(createAuditModule(db).routes);
+  api.use(audit.routes);
   api.use(notifications.routes);
   api.use(conversations.routes);
   app.use('/api/v1', api);

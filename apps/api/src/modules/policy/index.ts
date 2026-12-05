@@ -12,6 +12,7 @@ export { canBook, bookableScope, isEmptyScope, type BookableScope } from './acce
 export {
   effectiveRules,
   evaluateRules,
+  explainRules,
   formatMinor,
   itemPolicy,
   maxActiveRules,
@@ -21,6 +22,8 @@ export {
   type ApprovalRuleRow,
   type EffectiveRules,
   type Outcome,
+  type PolicyExplanation,
   type RuleRow,
+  type RuleTarget,
 } from './rules';
 export { localParts } from './localTime';

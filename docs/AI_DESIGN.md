@@ -41,7 +41,7 @@ flowchart TB
 
 ## 3. System instructions (outline)
 
-Kept in `assistant/prompts/system.md` and versioned. Every eval run records the prompt version.
+Kept in `assistant/prompts.ts` (in code, so the serverless bundle always carries it) with `PROMPT_VERSION`. Every turn's log line and every eval run records the prompt version.
 
 - Role: workplace booking assistant for `{orgName}`. Today is `{now}` in `{userTimezone}`.
 - Always resolve relative dates ("tomorrow", "next Tuesday") to absolute ISO times **and show them back** in the proposal.
@@ -66,7 +66,7 @@ All tools are `type: "function"` with `strict: true`. Arguments are generated fr
 | `list_my_bookings` | booking.listMine | upcoming/pending items | E3/E4 |
 | `prepare_change_proposal` | assistant.proposals.create(kind=modify\|cancel) | `proposalId` + preview | E3 |
 | `get_my_budgets` | budget.getMine | balances per group | AI7 |
-| `explain_policy` | policy.explainForResource | applicable rules, grants (yes/no), approval triggers as reasons | AI7 |
+| `explain_policy` | catalog.catalogResource + policy.explainForResource | applicable rules, grants (yes/no), approval triggers as reasons | AI7 |
 
 **Not available to the model:** creating, confirming, approving or cancelling anything directly; anything under `/admin`; other users' data.
 
