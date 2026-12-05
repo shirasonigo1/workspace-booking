@@ -908,6 +908,13 @@ export function bookingService(deps: BookingDeps) {
     return toRequest(row, await repo.getOrg(ctx.orgId), clock.now());
   }
 
+  /** One of the user's own items (assistant change proposals, T5.2). Anyone else's → 404. */
+  async function getItem(ctx: RequestContext, itemId: string): Promise<BookingItem> {
+    const row = await repo.findItem(ctx.orgId, itemId);
+    if (!row || row.request.requesterId !== ctx.userId) throw notFound('Booking item');
+    return toItem(row, await repo.getOrg(ctx.orgId), clock.now());
+  }
+
   // ---------------------------------------------------------------- modify
   async function modify(ctx: RequestContext, itemId: string, body: unknown): Promise<BookingItem> {
     const input = ModifyItemRequest.parse(body);
@@ -1442,6 +1449,7 @@ export function bookingService(deps: BookingDeps) {
     create,
     list,
     get,
+    getItem,
     modify,
     cancelItem,
     cancelRequest,

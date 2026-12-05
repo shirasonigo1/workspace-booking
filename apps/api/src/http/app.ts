@@ -18,6 +18,7 @@ import { cronRoutes } from '../platform/cron';
 import { createAuditModule } from '../modules/audit';
 import { approvalsRoutes, createApprovalsModule } from '../modules/approvals';
 import { budgetRoutes, createBudgetModule } from '../modules/budget';
+import { createConversationsModule } from '../modules/conversations';
 import { type Clock, systemClock } from '../platform/clock';
 import { type Background, createOutbox, detachedBackground } from '../platform/outbox';
 
@@ -85,6 +86,9 @@ export function createApp({
     contextFor: identity.service.contextFor,
     afterCommit: () => runLater(async () => void (await outbox.drain())),
   });
+  const conversations = createConversationsModule({ db, clock, booking: booking.service });
+  // Services with no route of their own yet (proposals are made by assistant tools, T5.3), for tests.
+  app.locals.services = { conversations: conversations.service };
 
   const api = express.Router();
   // Before authenticate: the scheduler has its own secret, not a user token.
@@ -110,6 +114,7 @@ export function createApp({
   api.use(budgetRoutes(budget.service));
   api.use(createAuditModule(db).routes);
   api.use(notifications.routes);
+  api.use(conversations.routes);
   app.use('/api/v1', api);
 
   app.use((_req, _res) => {

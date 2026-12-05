@@ -16,7 +16,8 @@ export async function resetData() {
     `TRUNCATE organizations, users, user_roles, groups, group_members, locations, resource_types,
        resources, access_grants, audit_log, booking_rules, booking_requests, booking_items,
        external_busy_blocks, idempotency_keys, notifications, outbox_events, approval_rules,
-       approval_tasks, budgets, budget_ledger RESTART IDENTITY CASCADE`,
+       approval_tasks, budgets, budget_ledger, assistant_conversations,
+       assistant_proposals RESTART IDENTITY CASCADE`,
   );
 }
 

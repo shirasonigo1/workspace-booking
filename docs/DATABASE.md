@@ -182,9 +182,9 @@ Ledger kinds and their effect:
 | `outbox_events` | topic (`calendar.push`, `calendar.delete`, `notify.email`, …), payload jsonb, dedupe_key, status (`pending`/`done`/`dead`), attempts, next_attempt_at, last_error | Partial index on (next_attempt_at) WHERE status='pending'. Drained right after the commit that wrote it (Vercel `waitUntil`) and by the daily job, using `FOR UPDATE SKIP LOCKED` (ADR-0015). Dead after 10 attempts. |
 | `notifications` | user_id, kind, payload jsonb, read_at | |
 | `audit_log` | actor_user_id null, actor_kind (`user`/`assistant`/`system`), action, entity_type, entity_id, data jsonb, request_id | Append-only. Indexed by (org_id, created_at). |
-| `assistant_conversations` | user_id, title, last_activity_at | Retention sweep (D25) |
+| `assistant_conversations` | user_id, title, last_activity_at | Unique (org_id, id, user_id), the target of the proposals' FK. No retention job (D25). |
 | `assistant_messages` | conversation_id, role (`user`/`assistant`/`tool`), content jsonb, tool_name, model, tokens_in, tokens_out | |
-| `assistant_proposals` | conversation_id, user_id, kind (`create`/`modify`/`cancel`), payload jsonb (validated `BookingDraft`), preview jsonb, status (`open`/`confirmed`/`discarded`/`expired`), expires_at, result_request_id | A proposal is not a booking. It holds no slot and no budget. |
+| `assistant_proposals` | conversation_id, user_id, kind (`create`/`modify`/`cancel`), payload jsonb (create: the draft; modify: item id, `ifVersion` and new times/quantity; cancel: item id), preview jsonb, status (`open`/`confirmed`/`discarded`/`expired`), expires_at, result_request_id | A proposal is not a booking. It holds no slot and no budget. FK (org_id, conversation_id, user_id) → the conversation, so a proposal belongs to its conversation's owner. CHECKs: `result_request_id` set exactly when confirmed; payload is an object; preview only for `create`; `expires_at > created_at`. An overdue open proposal reads as expired (ADR-0019). |
 | `idempotency_keys` | user_id, key, request_hash, response jsonb, expires_at | PK (org_id, user_id, key) |
 
 ## 4. Indexes (beyond PK/unique)

@@ -64,7 +64,8 @@ workspace-booking/
 | `calendar-sync` | Provider adapters, connections, outbox worker, busy import, webhooks | calendar_connections, resource_calendar_links, external_busy_blocks | catalog, booking (read) |
 | `notifications` | In-app notifications, email dispatch | notifications | identity |
 | `reporting` | Utilisation and expenditure queries, CSV | (SQL views) | — (read-only) |
-| `assistant` | OpenAI orchestration, tools, proposals, transcripts | assistant_conversations, assistant_messages, assistant_proposals | **services only**: catalog, booking, policy, budget, approvals |
+| `assistant` | OpenAI orchestration, tools, hydration | — (ADR-0019) | **services only**: catalog, booking, policy, budget, approvals, conversations |
+| `conversations` | Storage for the assistant: conversations, messages, proposals; confirm/discard (ADR-0019) | assistant_conversations, assistant_messages, assistant_proposals | booking |
 | `audit` | Append-only action log | audit_log | — |
 
 **Boundary rules** (enforced by lint rule `import/no-restricted-paths` and review):

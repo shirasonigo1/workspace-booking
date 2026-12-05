@@ -123,8 +123,8 @@ Charging (ADR-0018): a request's priced items are charged to the paying group's 
 | GET | `/assistant/conversations` | Own conversations |
 | GET | `/assistant/conversations/:id` | Messages with rendered blocks |
 | POST | `/assistant/conversations/:id/messages` | `{ text, clientContext?: { timezone, page?: { kind: 'resource'|'booking', id } } }` ("now" always comes from the server clock) → `{ message: { id, blocks: AssistantBlock[] } }`. Non-streaming in MVP; SSE streaming is a later enhancement. Rate-limited per user. |
-| POST | `/assistant/proposals/:id/confirm` | `{ edits?: Partial<BookingDraft> }` + Idempotency-Key. Calls the same service as `POST /booking-requests`. Returns `BookingRequest`. |
-| POST | `/assistant/proposals/:id/discard` | |
+| POST | `/assistant/proposals/:id/confirm` | `ConfirmProposalRequest` `{ edits?: { title?, notes?, budgetGroupId?, items? } }` (new bookings only; no `override`) + Idempotency-Key. Calls the same booking service as the manual flow with the user's context (`source: 'assistant'`). Returns `BookingRequest`: 201 when it booked, 200 for a change, a cancellation or a replay. Once only (ADR-0019): confirming again returns the same request. Expired or discarded → `409 INVALID_STATE`; slot taken → `409 BOOKING_CONFLICT` and the proposal stays open; a change made by hand since → `409 VERSION_CONFLICT`. Another user's or organisation's proposal → 404. |
+| POST | `/assistant/proposals/:id/discard` | → `AssistantProposal` (`discarded`, or `expired` if it already was). Repeating it is fine; a confirmed proposal → `409 INVALID_STATE`. |
 
 ## 8. Administration
 

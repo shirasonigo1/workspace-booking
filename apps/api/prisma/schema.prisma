@@ -46,17 +46,19 @@ model Organization {
   createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  users         User[]
-  groups        Group[]
-  locations     Location[]
-  resourceTypes ResourceType[]
-  auditLog      AuditLog[]
-  bookingRules  BookingRule[]
-  approvalRules ApprovalRule[]
-  approvalTasks ApprovalTask[]
-  outboxEvents  OutboxEvent[]
-  budgets       Budget[]
-  budgetLedger  BudgetLedgerEntry[]
+  users                  User[]
+  groups                 Group[]
+  locations              Location[]
+  resourceTypes          ResourceType[]
+  auditLog               AuditLog[]
+  bookingRules           BookingRule[]
+  approvalRules          ApprovalRule[]
+  approvalTasks          ApprovalTask[]
+  outboxEvents           OutboxEvent[]
+  budgets                Budget[]
+  budgetLedger           BudgetLedgerEntry[]
+  assistantConversations AssistantConversation[]
+  assistantProposals     AssistantProposal[]
 
   @@map("organizations")
 }
@@ -72,17 +74,19 @@ model User {
   createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  org             Organization        @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  primaryGroup    Group?              @relation("PrimaryGroup", fields: [orgId, primaryGroupId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
-  roles           UserRole[]
-  memberships     GroupMember[]
-  auditEntries    AuditLog[]
-  requests        BookingRequest[]
-  cancelled       BookingItem[]       @relation("CancelledBy")
-  decided         ApprovalTask[]      @relation("ApprovalDecider")
-  notifications   Notification[]
-  idempotencyKeys IdempotencyKey[]
-  ledgerEntries   BudgetLedgerEntry[]
+  org                    Organization            @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  primaryGroup           Group?                  @relation("PrimaryGroup", fields: [orgId, primaryGroupId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  roles                  UserRole[]
+  memberships            GroupMember[]
+  auditEntries           AuditLog[]
+  requests               BookingRequest[]
+  cancelled              BookingItem[]           @relation("CancelledBy")
+  decided                ApprovalTask[]          @relation("ApprovalDecider")
+  notifications          Notification[]
+  idempotencyKeys        IdempotencyKey[]
+  ledgerEntries          BudgetLedgerEntry[]
+  assistantConversations AssistantConversation[]
+  assistantProposals     AssistantProposal[]
 
   @@unique([orgId, id])
   @@unique([orgId, email])
@@ -355,9 +359,10 @@ model BookingRequest {
   source         BookingSource @default(manual)
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  requester    User          @relation(fields: [orgId, requesterId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
-  fundingGroup Group?        @relation(fields: [orgId, fundingGroupId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  requester    User                @relation(fields: [orgId, requesterId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+  fundingGroup Group?              @relation(fields: [orgId, fundingGroupId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
   items        BookingItem[]
+  proposals    AssistantProposal[]
 
   @@unique([orgId, id])
   @@index([orgId, requesterId, createdAt(sort: Desc)])
@@ -599,4 +604,71 @@ model BudgetLedgerEntry {
   @@index([orgId, budgetId, createdAt])
   @@index([orgId, bookingItemId])
   @@map("budget_ledger")
+}
+
+// ------------------------------------------------------------------ assistant (M5)
+
+/// One chat with the assistant. Messages, the API and rate limits come with T5.6.
+model AssistantConversation {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  title          String   @default("")
+  lastActivityAt DateTime @default(now()) @map("last_activity_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization        @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User                @relation(fields: [orgId, userId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  proposals    AssistantProposal[]
+
+  @@unique([orgId, id])
+  /// Target of the proposals' FK, which pins a proposal to its conversation's owner.
+  @@unique([orgId, id, userId])
+  @@index([orgId, userId, lastActivityAt(sort: Desc)])
+  @@map("assistant_conversations")
+}
+
+enum ProposalKind {
+  create
+  modify
+  cancel
+
+  @@map("proposal_kind")
+}
+
+enum ProposalStatus {
+  open
+  confirmed
+  discarded
+  expired
+
+  @@map("proposal_status")
+}
+
+/// What the assistant prepared for the user to confirm (ADR-0010). Not a booking: it holds no slot
+/// and no budget. Confirming calls the booking service with the user's own context.
+model AssistantProposal {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  orgId           String         @map("org_id") @db.Uuid
+  conversationId  String         @map("conversation_id") @db.Uuid
+  userId          String         @map("user_id") @db.Uuid
+  kind            ProposalKind
+  /// create: a BookingDraft; modify: { itemId, ifVersion, startsAt?, endsAt?, quantity? }; cancel: { itemId }
+  payload         Json
+  /// The booking preview when the proposal was made (create only); confirming re-checks everything.
+  preview         Json?
+  status          ProposalStatus @default(open)
+  expiresAt       DateTime       @map("expires_at") @db.Timestamptz(6)
+  resultRequestId String?        @map("result_request_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization          @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user          User                  @relation(fields: [orgId, userId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  conversation  AssistantConversation @relation(fields: [orgId, conversationId, userId], references: [orgId, id, userId], onDelete: Cascade, onUpdate: Restrict)
+  resultRequest BookingRequest?       @relation(fields: [orgId, resultRequestId], references: [orgId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([orgId, id])
+  @@index([orgId, conversationId, createdAt])
+  @@map("assistant_proposals")
 }

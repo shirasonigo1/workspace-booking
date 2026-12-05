@@ -118,6 +118,9 @@ Known gaps, not blocking: legacy priced bookings made before M4 have no budget a
 - T5.8 Eval set (≥ 60 cases) + runner + report; model selection ADR. *AC: ≥ 90% overall, 100% safety.*
 - T5.9 Lint boundary: `assistant` cannot import Prisma or repositories (CI fails if it does).
 
+**Status 2026-12-05 (branch `m5-ai-assistant`, not merged):** T5.1 and T5.9 done. T5.2 built and tested locally: migration `20261207090000_assistant_proposals` (conversations + proposals, CHECKs, FK pinning a proposal to its conversation's owner), a `conversations` module that owns the assistant's tables (ADR-0019, proposed) with create/get/confirm/discard and lazy expiry, `POST /assistant/proposals/:id/confirm` and `/discard`, shared `AssistantProposal` and `ConfirmProposalRequest`, and `booking.getItem`. 18 API tests: every CHECK and the FK; preparing books and charges nothing; confirm books with `source: 'assistant'`; replays and five parallel confirms make one booking; edits, no override; slot taken → 409 and still open; expiry after 30 min; discard; change pinned to the item version; cancel; Idempotency-Key required; other user / other organisation → 404. Breaking the once-only key or the owner check makes a test fail. Total API tests 393.
+Not done in T5.2: change proposals carry no preview yet; there is no conversation API (T5.6) and no tool creates proposals yet (T5.3). Not run in a browser: there is no UI for proposals until T5.7.
+
 ## M6 — Calendar sync (mock Google, D16–D18)
 - T6.1 Provider interface (upsert/delete event, list busy, add attendee) + **mock Google adapter** backed by `mock_calendar_events`, with failure injection (5xx, 401, timeout, duplicate delivery).
 - T6.2 Mock "connection" record (no OAuth yet). The interface leaves room for OAuth + encrypted credentials when the real adapter arrives.

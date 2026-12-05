@@ -23,3 +23,4 @@ All ADRs below are **Proposed** until the specification is approved. A changed d
 | [0016](0016-web-on-vercel.md) | Web app on Vercel too (replaces Netlify) | Accepted |
 | [0017](0017-approval-model.md) | Approval model: one approval per item, soft rules need approval, side-by-side changes | Accepted |
 | [0018](0018-budget-charging.md) | Which budget pays; no budget means €0; lock order | Accepted |
+| [0019](0019-assistant-storage-module.md) | Assistant data in a `conversations` module; confirming proposals once | Proposed |
