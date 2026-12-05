@@ -1,0 +1,23 @@
+# What `vercel deploy` uploads from this repo (both projects deploy from the repo root).
+# Allowlist: ignore everything, then add back only what the builds need.
+/*
+!/package.json
+!/package-lock.json
+!/tsconfig.base.json
+!/.nvmrc
+!/apps
+!/packages
+
+# Never upload local secrets, installs or build output.
+.env
+.env.*
+**/node_modules
+**/dist
+**/.vercel
+apps/api/src/generated
+apps/api/server.mjs
+apps/api/server.mjs.map
+apps/web/playwright-report
+apps/web/test-results
+apps/web/e2e/.auth
+apps/web/e2e/.dist
