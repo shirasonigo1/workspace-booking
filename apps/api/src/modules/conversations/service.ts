@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import {
+  type AssistantBlock,
   type AssistantProposal,
+  type ConversationList,
+  type ConversationSummary,
+  CreateConversationRequest,
   BookingDraft,
   BookingPreview,
   type BookingRequest,
@@ -11,13 +15,37 @@ import {
 import type { Clock } from '../../platform/clock';
 import type { RequestContext } from '../../platform/context';
 import type { Db } from '../../platform/db';
-import { invalidState, notFound, validationFailed } from '../../platform/errors';
+import { AppError, invalidState, notFound, validationFailed } from '../../platform/errors';
 import { type Idempotency, idempotency } from '../../platform/idempotency';
 import type { BookingService } from '../booking';
 import { conversationsRepository, type ProposalRow } from './repository';
 
 /** AI_DESIGN §5: a proposal can be confirmed for 30 minutes. It holds nothing meanwhile. */
 export const PROPOSAL_TTL_MS = 30 * 60_000;
+
+/** AI_DESIGN §2: 20 turns per user per 10 minutes, counted in Postgres. */
+export const RATE_LIMIT = { turns: 20, windowMs: 10 * 60_000 };
+/** AI_DESIGN §2: the last 12 turns (a user message and its reply each) go back to the model. */
+export const HISTORY_TURNS = 12;
+
+/** A stored message, before the assistant hydrates its blocks. */
+export interface StoredMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  createdAt: Date;
+  text: string | null;
+  blocks: AssistantBlock[] | null;
+}
+
+/** What the orchestrator reports about a finished turn. */
+export interface FinishedTurn {
+  blocks: AssistantBlock[];
+  model: string;
+  promptVersion: string;
+  outcome: string;
+  inputTokens: number;
+  outputTokens: number;
+}
 
 export interface ConversationsDeps {
   db: Db;
@@ -69,6 +97,105 @@ export function conversationsService(deps: ConversationsDeps) {
       now: clock.now(),
     });
     return { id: row.id };
+  }
+
+  async function createConversation(
+    ctx: RequestContext,
+    body: unknown,
+  ): Promise<ConversationSummary> {
+    const { title } = CreateConversationRequest.parse(body ?? {});
+    const row = await repo.createConversation({
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      title: title ?? '',
+      now: clock.now(),
+    });
+    return toSummary(row);
+  }
+
+  async function listConversations(ctx: RequestContext): Promise<ConversationList> {
+    return { items: (await repo.listConversations(ctx.orgId, ctx.userId, 50)).map(toSummary) };
+  }
+
+  /**
+   * Starts a turn (T5.6): checks the per-user rate limit and stores the user's message, under a
+   * per-user lock so parallel requests can't both slip under the limit. Returns the earlier
+   * messages for the model's history. A refused turn stores nothing.
+   */
+  async function beginTurn(
+    ctx: RequestContext,
+    conversationId: string,
+    text: string,
+  ): Promise<{ history: StoredMessage[] }> {
+    const now = clock.now();
+    return db.$transaction(async (tx) => {
+      const r = conversationsRepository(tx);
+      const conv = await r.findConversation(ctx.orgId, ctx.userId, conversationId);
+      if (!conv) throw notFound('Conversation');
+      await r.lockUserTurns(ctx.userId);
+      const recent = await r.userMessagesSince(
+        ctx.orgId,
+        ctx.userId,
+        new Date(now.getTime() - RATE_LIMIT.windowMs),
+      );
+      if (recent.length >= RATE_LIMIT.turns) {
+        const freesAt = recent[0]!.createdAt.getTime() + RATE_LIMIT.windowMs;
+        const retryAfterSeconds = Math.max(1, Math.ceil((freesAt - now.getTime()) / 1000));
+        throw new AppError(
+          'RATE_LIMITED',
+          `You've sent a lot of messages. Try again in ${Math.ceil(retryAfterSeconds / 60)} minute(s).`,
+          { retryAfterSeconds },
+        );
+      }
+      const history = await r.recentMessages(ctx.orgId, conversationId, HISTORY_TURNS * 2);
+      await r.insertMessage({
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        conversationId,
+        role: 'user',
+        content: { text },
+        now,
+      });
+      await r.touchConversation(
+        ctx.orgId,
+        conversationId,
+        now,
+        conv.title === '' ? text.slice(0, 80) : undefined,
+      );
+      return { history: history.map(toStored) };
+    });
+  }
+
+  /** Stores the assistant's reply: its blocks (ids only) and the turn's model, outcome and tokens. */
+  async function finishTurn(
+    ctx: RequestContext,
+    conversationId: string,
+    turn: FinishedTurn,
+  ): Promise<{ id: string }> {
+    const now = clock.now();
+    const row = await repo.insertMessage({
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      conversationId,
+      role: 'assistant',
+      content: { blocks: turn.blocks as never },
+      now,
+      model: turn.model,
+      promptVersion: turn.promptVersion,
+      outcome: turn.outcome,
+      tokensIn: turn.inputTokens,
+      tokensOut: turn.outputTokens,
+    });
+    await repo.touchConversation(ctx.orgId, conversationId, now);
+    return { id: row.id };
+  }
+
+  /** The conversation and its messages as stored; the assistant hydrates the blocks. */
+  async function getConversation(ctx: RequestContext, id: string) {
+    const conv = await repo.findConversation(ctx.orgId, ctx.userId, id);
+    if (!conv) throw notFound('Conversation');
+    const rows = await repo.recentMessages(ctx.orgId, id, 200);
+    return { summary: toSummary(conv), messages: rows.map(toStored) };
   }
 
   /**
@@ -223,12 +350,63 @@ export function conversationsService(deps: ConversationsDeps) {
     return { status: 200, body: await booking.get(ctx, row.resultRequestId!) };
   }
 
-  return { startConversation, createProposal, getProposal, confirm, discard };
+  return {
+    startConversation,
+    createConversation,
+    listConversations,
+    beginTurn,
+    finishTurn,
+    getConversation,
+    createProposal,
+    getProposal,
+    confirm,
+    discard,
+  };
 }
 
 export type ConversationsService = ReturnType<typeof conversationsService>;
 
 // -------------------------------------------------------------------- mapping
+function toSummary(c: {
+  id: string;
+  title: string;
+  createdAt: Date;
+  lastActivityAt: Date;
+}): ConversationSummary {
+  return {
+    id: c.id,
+    title: c.title,
+    createdAt: c.createdAt.toISOString(),
+    lastActivityAt: c.lastActivityAt.toISOString(),
+  };
+}
+
+const UserContent = z.object({ text: z.string() });
+const AssistantContent = z.object({ blocks: z.array(z.unknown()) });
+
+function toStored(m: {
+  id: string;
+  role: string;
+  createdAt: Date;
+  content: unknown;
+}): StoredMessage {
+  return m.role === 'user'
+    ? {
+        id: m.id,
+        role: 'user',
+        createdAt: m.createdAt,
+        text: UserContent.parse(m.content).text,
+        blocks: null,
+      }
+    : {
+        id: m.id,
+        role: 'assistant',
+        createdAt: m.createdAt,
+        text: null,
+        // Written by finishTurn from a validated AssistantReply.
+        blocks: AssistantContent.parse(m.content).blocks as AssistantBlock[],
+      };
+}
 function toDraftBody(d: ProposalDraft) {
   return {
     title: d.title,

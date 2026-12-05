@@ -28,8 +28,9 @@ Base path: `/api/v1`. All request and response bodies are defined as Zod schemas
 | 409 | `BOOKING_CONFLICT` | Overlap, pooled capacity exceeded, or external busy block (`details.conflicts[]` per item) |
 | 409 | `VERSION_CONFLICT`, `IDEMPOTENCY_MISMATCH`, `INVALID_STATE` | |
 | 422 | `POLICY_DENIED` | Hard rule or no access (`details.items[].reasons[]`) |
-| 429 | `RATE_LIMITED` | Mainly assistant endpoints |
+| 429 | `RATE_LIMITED` | Mainly assistant endpoints (`details.retryAfterSeconds`) |
 | 500 | `INTERNAL` | |
+| 503 | `UNAVAILABLE` | The assistant is switched off (`OPENAI_*` unset). Manual booking still works. |
 
 `PolicyReason` = `{ code: 'NO_ACCESS' | 'LEAD_TIME' | 'MAX_DURATION' | 'OUTSIDE_HOURS' | 'MAX_ACTIVE' | 'OVER_BUDGET' | 'NO_BUDGET_GROUP' | 'COST_OVER_THRESHOLD' | 'APPROVAL_REQUIRED' | …, message, ruleId?, params, effect: 'deny' | 'needs_approval' }`. `effect` says whether the reason refuses the item (a hard rule) or only sends it to approval (a soft rule or an approval rule, ADR-0017). The UI and the assistant both render reasons from this structure. Neither invents its own explanations.
 
@@ -119,10 +120,10 @@ Charging (ADR-0018): a request's priced items are charged to the paying group's 
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/assistant/conversations` | Create → `{ id }` |
-| GET | `/assistant/conversations` | Own conversations |
-| GET | `/assistant/conversations/:id` | Messages with rendered blocks |
-| POST | `/assistant/conversations/:id/messages` | `{ text, clientContext?: { timezone, page?: { kind: 'resource'|'booking', id } } }` ("now" always comes from the server clock) → `{ message: { id, blocks: AssistantBlock[] } }`. Non-streaming in MVP; SSE streaming is a later enhancement. Rate-limited per user. |
+| POST | `/assistant/conversations` | `{ title? }` → 201 `ConversationSummary` `{ id, title, createdAt, lastActivityAt }`. The first message sets an empty title. |
+| GET | `/assistant/conversations` | Own conversations, most recent activity first (50) → `ConversationList` |
+| GET | `/assistant/conversations/:id` | `ConversationDetail`: the messages, oldest first; assistant blocks are `RenderedBlock`s hydrated at read time (current names, prices, states). Someone else's → 404. |
+| POST | `/assistant/conversations/:id/messages` | `{ text, clientContext?: { timezone, page?: { kind: 'resource'|'booking', id } } }` ("now" always comes from the server clock) → `SendMessageResponse` `{ message: { id, blocks: RenderedBlock[] } }` (T5.5: the model's ids replaced with fresh data; ids the user can't see dropped). Non-streaming in MVP; SSE streaming is a later enhancement. Rate limit: 20 messages per user per 10 minutes, across conversations → `429 RATE_LIMITED` with `retryAfterSeconds`; a refused message is not stored. Assistant off → `503 UNAVAILABLE`. |
 | POST | `/assistant/proposals/:id/confirm` | `ConfirmProposalRequest` `{ edits?: { title?, notes?, budgetGroupId?, items? } }` (new bookings only; no `override`) + Idempotency-Key. Calls the same booking service as the manual flow with the user's context (`source: 'assistant'`). Returns `BookingRequest`: 201 when it booked, 200 for a change, a cancellation or a replay. Once only (ADR-0019): confirming again returns the same request. Expired or discarded → `409 INVALID_STATE`; slot taken → `409 BOOKING_CONFLICT` and the proposal stays open; a change made by hand since → `409 VERSION_CONFLICT`. Another user's or organisation's proposal → 404. |
 | POST | `/assistant/proposals/:id/discard` | → `AssistantProposal` (`discarded`, or `expired` if it already was). Repeating it is fine; a confirmed proposal → `409 INVALID_STATE`. |
 

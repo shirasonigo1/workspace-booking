@@ -59,6 +59,7 @@ model Organization {
   budgetLedger           BudgetLedgerEntry[]
   assistantConversations AssistantConversation[]
   assistantProposals     AssistantProposal[]
+  assistantMessages      AssistantMessage[]
 
   @@map("organizations")
 }
@@ -87,6 +88,7 @@ model User {
   ledgerEntries          BudgetLedgerEntry[]
   assistantConversations AssistantConversation[]
   assistantProposals     AssistantProposal[]
+  assistantMessages      AssistantMessage[]
 
   @@unique([orgId, id])
   @@unique([orgId, email])
@@ -620,6 +622,7 @@ model AssistantConversation {
   organization Organization        @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   user         User                @relation(fields: [orgId, userId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
   proposals    AssistantProposal[]
+  messages     AssistantMessage[]
 
   @@unique([orgId, id])
   /// Target of the proposals' FK, which pins a proposal to its conversation's owner.
@@ -671,4 +674,40 @@ model AssistantProposal {
   @@unique([orgId, id])
   @@index([orgId, conversationId, createdAt])
   @@map("assistant_proposals")
+}
+
+enum MessageRole {
+  user
+  assistant
+  tool
+
+  @@map("message_role")
+}
+
+/// One message in a conversation (T5.6). User rows hold the text; assistant rows hold the model's
+/// blocks (ids only, hydrated on read) and the turn's model, prompt version, outcome and tokens.
+model AssistantMessage {
+  id             String      @id @default(uuid(7)) @db.Uuid
+  orgId          String      @map("org_id") @db.Uuid
+  conversationId String      @map("conversation_id") @db.Uuid
+  userId         String      @map("user_id") @db.Uuid
+  role           MessageRole
+  content        Json
+  toolName       String?     @map("tool_name")
+  model          String?
+  promptVersion  String?     @map("prompt_version")
+  outcome        String?
+  tokensIn       Int?        @map("tokens_in")
+  tokensOut      Int?        @map("tokens_out")
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization          @relation(fields: [orgId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User                  @relation(fields: [orgId, userId], references: [orgId, id], onDelete: Cascade, onUpdate: Restrict)
+  conversation AssistantConversation @relation(fields: [orgId, conversationId, userId], references: [orgId, id, userId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([orgId, id])
+  @@index([orgId, conversationId, createdAt])
+  /// The rate limit counts a user's own messages in a window.
+  @@index([orgId, userId, role, createdAt])
+  @@map("assistant_messages")
 }

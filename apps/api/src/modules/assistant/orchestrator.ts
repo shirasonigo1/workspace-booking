@@ -27,6 +27,8 @@ export interface TurnInput {
   conversationId: string;
   text: string;
   profile: Profile;
+  /** What the user is looking at in the app, if anything. */
+  page?: { kind: 'resource' | 'booking'; id: string } | null;
   /** Earlier turns' items, oldest first (persisted from T5.6). */
   history?: ModelItem[];
 }
@@ -68,7 +70,7 @@ export function orchestrator(deps: OrchestratorDeps) {
 
   async function runTurn(input: TurnInput): Promise<TurnResult> {
     const now = clock.now();
-    const instructions = systemInstructions(input.profile, now);
+    const instructions = systemInstructions(input.profile, now, input.page ?? null);
     const history = input.history ?? [];
     const items: ModelItem[] = [{ role: 'user', content: input.text }];
     const toolCalls: TurnResult['toolCalls'] = [];

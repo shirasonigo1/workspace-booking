@@ -1,6 +1,7 @@
 import { Writable } from 'node:stream';
 import { afterEach } from 'vitest';
 import { createApp } from '../../src/http/app';
+import type { ModelClient } from '../../src/modules/assistant/model';
 import type { Clock } from '../../src/platform/clock';
 import { createLogger } from '../../src/platform/logger';
 import { db } from './db';
@@ -20,7 +21,9 @@ export function fakeClock(start: string | Date) {
  * App wired to the test DB and test key; every log line is captured for assertions.
  * Background work (outbox delivery) is collected so tests can `await settle()` before asserting on it.
  */
-export function buildTestApp(opts: { clock?: Clock; cronSecret?: string } = {}) {
+export function buildTestApp(
+  opts: { clock?: Clock; cronSecret?: string; assistantModel?: ModelClient } = {},
+) {
   const lines: string[] = [];
   const sink = new Writable({
     write(chunk, _enc, cb) {
@@ -35,6 +38,7 @@ export function buildTestApp(opts: { clock?: Clock; cronSecret?: string } = {}) 
     logger: createLogger('debug', sink),
     ...(opts.clock && { clock: opts.clock }),
     ...(opts.cronSecret && { cronSecret: opts.cronSecret }),
+    ...(opts.assistantModel && { assistantModel: opts.assistantModel }),
     background: (task) => void pending.push(task()),
   });
   const settle = async () => {

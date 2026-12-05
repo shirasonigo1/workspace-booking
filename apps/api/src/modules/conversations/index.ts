@@ -10,4 +10,12 @@ export function createConversationsModule(deps: ConversationsDeps) {
   return { service, routes: conversationsRoutes(service) };
 }
 
-export { PROPOSAL_TTL_MS, type ConversationsService, type NewProposal } from './service';
+export {
+  HISTORY_TURNS,
+  PROPOSAL_TTL_MS,
+  RATE_LIMIT,
+  type ConversationsService,
+  type FinishedTurn,
+  type NewProposal,
+  type StoredMessage,
+} from './service';

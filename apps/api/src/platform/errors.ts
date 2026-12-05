@@ -13,6 +13,7 @@ const STATUS: Record<ErrorCode, number> = {
   POLICY_DENIED: 422,
   RATE_LIMITED: 429,
   INTERNAL: 500,
+  UNAVAILABLE: 503,
 };
 
 export class AppError extends Error {

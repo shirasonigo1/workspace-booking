@@ -99,15 +99,17 @@ export function createApp({
     policy: policy.service,
     conversations: conversations.service,
     audit: audit.service,
+    identity: identity.service,
     model: assistantModel,
     clock,
     logger,
   });
-  // Services with no route of their own yet (the message endpoint comes with T5.6), for tests.
+  // For tests that drive services directly (proposals and tools have no route of their own).
   app.locals.services = {
     conversations: conversations.service,
     assistantTools: assistant.tools,
     orchestrator: assistant.orchestrator,
+    hydrator: assistant.hydrator,
   };
 
   const api = express.Router();
@@ -135,6 +137,7 @@ export function createApp({
   api.use(audit.routes);
   api.use(notifications.routes);
   api.use(conversations.routes);
+  api.use(assistant.routes);
   app.use('/api/v1', api);
 
   app.use((_req, _res) => {

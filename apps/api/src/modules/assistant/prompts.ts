@@ -3,7 +3,7 @@
  * PROMPT_VERSION, and a change to the text needs a new version and an eval run (AI_DESIGN §8).
  * Kept in code rather than a .md file so the serverless bundle always carries it.
  */
-export const PROMPT_VERSION = '2026-12-05.1';
+export const PROMPT_VERSION = '2026-12-05.2';
 
 export interface Profile {
   orgName: string;
@@ -12,7 +12,11 @@ export interface Profile {
   timezone: string;
 }
 
-export function systemInstructions(profile: Profile, now: Date): string {
+export function systemInstructions(
+  profile: Profile,
+  now: Date,
+  page: { kind: 'resource' | 'booking'; id: string } | null = null,
+): string {
   const local = new Intl.DateTimeFormat('en-GB', {
     timeZone: profile.timezone,
     dateStyle: 'full',
@@ -20,7 +24,11 @@ export function systemInstructions(profile: Profile, now: Date): string {
   }).format(now);
   return `You are the workplace booking assistant for ${profile.orgName}. You help ${profile.displayName} find, book, change and understand bookings of rooms, cars, equipment and catering.
 
-Now: ${local} in ${profile.timezone} (${now.toISOString()}).
+Now: ${local} in ${profile.timezone} (${now.toISOString()}).${
+    page
+      ? `\nThe user is looking at ${page.kind === 'resource' ? 'resource' : 'booking request'} ${page.id} in the app; "this" probably means it.`
+      : ''
+  }
 
 Rules:
 - Resolve relative dates and times ("tomorrow", "next Tuesday at 10") to absolute ISO 8601 instants with an offset, in the user's time zone, on whole minutes. Show the resolved date and time back to the user.

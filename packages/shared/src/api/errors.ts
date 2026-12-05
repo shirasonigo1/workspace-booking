@@ -13,6 +13,8 @@ export const ErrorCode = z.enum([
   'POLICY_DENIED',
   'RATE_LIMITED',
   'INTERNAL',
+  /** The assistant is switched off or its model is unreachable; manual booking still works. */
+  'UNAVAILABLE',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 

@@ -34,9 +34,9 @@ flowchart TB
 
 **Design choices:**
 - **We keep the conversation state ourselves** (`assistant_messages`) and send recent turns each call, with `store: false`. This gives us control of retention (D25), audit and portability. Server-side state (`previous_response_id` / Conversations) is a possible optimisation and would need its own ADR, because it moves transcript retention to the provider.
-- **Context window policy:** last 12 turns verbatim. Older turns are replaced by the open proposal and a one-line summary. Tool outputs from older turns are dropped.
+- **Context window policy (as built in T5.6, 2026-12-05):** the last 12 turns go back as the user's words and the assistant's reply blocks (ids only). Tool calls and their outputs stay within their own turn; a later turn can call the tools again. Older turns are dropped (no summary yet).
 - **Parallel tool calls** are allowed for read-only tools.
-- **Limits:** 6 tool rounds per turn, 30 s total timeout (well inside Vercel's 300 s function limit), per-user rate limit stored in Postgres (default 20 turns per 10 min), and a per-organisation monthly token budget alert.
+- **Limits:** 6 tool rounds per turn, 30 s total timeout (well inside Vercel's 300 s function limit), per-user rate limit stored in Postgres (20 turns per 10 min, counted under a per-user advisory lock), and a per-organisation monthly token budget alert (not built yet).
 - **Model** is configured via `OPENAI_MODEL`, with reasoning effort configurable where the model supports it (§9).
 
 ## 3. System instructions (outline)

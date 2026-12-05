@@ -5,6 +5,12 @@ import type { ConversationsService } from './service';
 
 export function conversationsRoutes(service: ConversationsService): Router {
   const router = Router();
+  router.post('/assistant/conversations', async (req, res) => {
+    res.status(201).json(await service.createConversation(requireCtx(req), req.body));
+  });
+  router.get('/assistant/conversations', async (req, res) => {
+    res.json(await service.listConversations(requireCtx(req)));
+  });
   router.post('/assistant/proposals/:id/confirm', async (req, res) => {
     const out = await service.confirm(
       requireCtx(req),
