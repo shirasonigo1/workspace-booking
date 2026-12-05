@@ -20,6 +20,7 @@ import { DraftPage } from '@/features/book/DraftPage';
 import { BookingDetailPage } from '@/features/bookings/BookingDetailPage';
 import { BookingsPage } from '@/features/bookings/BookingsPage';
 import { ApprovalsPage } from '@/features/approvals/ApprovalsPage';
+import { HomePage } from '@/features/assistant/HomePage';
 import { Placeholder } from './Placeholder';
 
 const queryClient = new QueryClient();
@@ -30,7 +31,7 @@ const router = createBrowserRouter([
     path: '/',
     element: <AppShell />,
     children: [
-      { index: true, element: <Placeholder title="Home" milestone="M2/M5" /> },
+      { index: true, element: <HomePage /> },
       { path: 'book', element: <BookPage /> },
       { path: 'book/draft', element: <DraftPage /> },
       { path: 'book/:id', element: <ResourceDetailPage /> },

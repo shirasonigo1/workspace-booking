@@ -70,7 +70,7 @@ const LABEL: Record<Cell['state'], string> = {
 };
 
 /**
- * A week of 30-minute slots in the resource's time zone (UX_DESIGN §3). Free cells are buttons;
+ * A week (or `days` days) of 30-minute slots in the resource's time zone (UX_DESIGN §3). Free cells are buttons;
  * other people's bookings show as "busy" without names (D21).
  */
 export function AvailabilityGrid({
@@ -80,6 +80,7 @@ export function AvailabilityGrid({
   wanted,
   selection,
   onPick,
+  days: dayCount = 7,
 }: {
   availability: Availability;
   weekStart: string;
@@ -87,8 +88,10 @@ export function AvailabilityGrid({
   wanted: number;
   selection: { startsAt: string; endsAt: string } | null;
   onPick: (start: Date) => void;
+  /** The assistant's grid covers one day only (T5.5); outside the fetched range would read free. */
+  days?: number;
 }) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+  const days = Array.from({ length: dayCount }, (_, i) => addDays(weekStart, i));
   const [from, to] = hoursRange(a);
   const rows = Array.from({ length: Math.max(0, (to - from) / SLOT) }, (_, i) => from + i * SLOT);
   const sel = selection ? [Date.parse(selection.startsAt), Date.parse(selection.endsAt)] : null;

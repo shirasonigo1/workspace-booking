@@ -26,6 +26,7 @@ async function signIn(page: Page, who = ADMIN) {
     .setExpirationTime('30m')
     .sign(key);
   await page.addInitScript((t) => localStorage.setItem('wb.e2e.token', t), token);
+  return token;
 }
 
 /** A weekday at least 3 days ahead in London: inside room hours and catering lead times (seed rules). */
@@ -145,5 +146,206 @@ test('a large catering order waits for approval, the admin approves it', async (
   await employee.getByRole('button', { name: 'Cancel this item' }).click();
   await employee.getByRole('button', { name: 'Yes, cancel it' }).click();
   await expect(employee.getByText('Cancelled', { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+/** An instant for a London wall-clock time on a date (the seeded rooms are in London). */
+function london(date: string, hhmm: string): string {
+  const guess = new Date(`${date}T${hhmm}:00Z`);
+  const h = Number(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/London',
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).format(guess),
+  );
+  return new Date(guess.getTime() - (h - Number(hhmm.slice(0, 2))) * 3_600_000).toISOString();
+}
+
+// TASKS T5.7: the assistant's screens. The model's replies are scripted at the network edge, so
+// no OpenAI call is made; the preview and the booking that Confirm makes are the real API's.
+test('assistant: ask, answer a quick reply, confirm the proposal, use the drawer', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const token = await signIn(page);
+  const auth = { authorization: `Bearer ${token}` };
+
+  await page.goto('/book');
+  const href = await page.getByRole('link', { name: 'Aurora', exact: true }).getAttribute('href');
+  const auroraId = href!.split('/').pop()!;
+  const date = bookingDate();
+  const draft = {
+    title: 'Assistant e2e',
+    notes: '',
+    budgetGroupId: null,
+    items: [
+      {
+        resourceId: auroraId,
+        startsAt: london(date, '10:00'),
+        endsAt: london(date, '11:00'),
+        quantity: 1,
+      },
+    ],
+  };
+  const preview = await (
+    await page.request.post('/api/v1/booking-requests/preview', {
+      headers: auth,
+      data: { title: draft.title, notes: '', items: draft.items },
+    })
+  ).json();
+
+  // ---- the scripted assistant
+  const convId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const summary = { id: convId, title: '', createdAt: now, lastActivityAt: now };
+  const proposal = {
+    id: crypto.randomUUID(),
+    conversationId: convId,
+    kind: 'create',
+    status: 'open',
+    createdAt: now,
+    expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+    draft,
+    change: null,
+    preview,
+    resultRequestId: null as string | null,
+  };
+  const stored: unknown[] = [];
+  const sent: { text: string; clientContext?: { timezone?: string; page?: unknown } }[] = [];
+  const replies: unknown[][] = [
+    [
+      { type: 'text', markdown: 'Aurora seats 6 and is free then.' },
+      {
+        type: 'clarification',
+        question: 'How long do you need it?',
+        options: [
+          { label: '1 hour', value: '60' },
+          { label: '2 hours', value: '120' },
+        ],
+        field: 'duration',
+      },
+    ],
+    [
+      { type: 'text', markdown: "I've prepared **Aurora**. Nothing is booked until you confirm." },
+      { type: 'booking_proposal', proposal },
+    ],
+    [
+      {
+        type: 'text',
+        markdown: 'See [my bookings](/bookings) or [this site](https://evil.example/phish).',
+      },
+    ],
+  ];
+  await page.route('**/api/v1/assistant/**', async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname.replace('/api/v1', '');
+    if (req.method() === 'POST' && path === '/assistant/conversations') {
+      return route.fulfill({ status: 201, json: summary });
+    }
+    if (req.method() === 'GET' && path === `/assistant/conversations/${convId}`) {
+      return route.fulfill({ json: { ...summary, messages: stored } });
+    }
+    if (req.method() === 'POST' && path === `/assistant/conversations/${convId}/messages`) {
+      const body = req.postDataJSON() as (typeof sent)[number];
+      sent.push(body);
+      const blocks = replies.shift();
+      if (!blocks) {
+        return route.fulfill({
+          status: 429,
+          json: {
+            error: {
+              code: 'RATE_LIMITED',
+              message: 'Too many',
+              details: { retryAfterSeconds: 540 },
+            },
+          },
+        });
+      }
+      const id = crypto.randomUUID();
+      const at = new Date().toISOString();
+      stored.push(
+        { id: crypto.randomUUID(), role: 'user', createdAt: at, text: body.text, blocks: null },
+        { id, role: 'assistant', createdAt: at, text: null, blocks },
+      );
+      return route.fulfill({ json: { message: { id, blocks } } });
+    }
+    if (req.method() === 'POST' && path === `/assistant/proposals/${proposal.id}/confirm`) {
+      // What the server does on confirm: book the draft with the user's own key.
+      const res = await route.fetch({
+        url: new URL('/api/v1/booking-requests', req.url()).toString(),
+        method: 'POST',
+        headers: { ...req.headers(), 'content-type': 'application/json' },
+        postData: JSON.stringify({ title: draft.title, notes: '', items: draft.items }),
+      });
+      const booked = await res.json();
+      if (res.ok()) Object.assign(proposal, { status: 'confirmed', resultRequestId: booked.id });
+      return route.fulfill({ status: res.status(), json: booked });
+    }
+    return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: path } } });
+  });
+
+  // ---- Home: ask, answer with a quick reply, confirm
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /what do you need\?/ })).toBeVisible();
+  const box = page.getByLabel('Message the assistant');
+  await expect(box).toBeFocused();
+  await box.fill('A room for 6 at 10');
+  await box.press('Enter');
+  await expect(page.getByText('Aurora seats 6 and is free then.')).toBeVisible();
+  expect(sent[0]).toEqual({
+    text: 'A room for 6 at 10',
+    clientContext: { timezone: expect.any(String) },
+  });
+
+  await page
+    .getByRole('group', { name: 'Quick replies' })
+    .getByRole('button', { name: '1 hour' })
+    .click();
+  const card = page.getByLabel('Booking proposal');
+  await expect(card).toBeVisible();
+  expect(sent[1]!.text).toBe('1 hour');
+  // Chips belong to the latest reply only.
+  await expect(page.getByRole('group', { name: 'Quick replies' })).toHaveCount(0);
+  await expect(card.getByText('Not booked yet')).toBeVisible();
+  await expect(card.getByText('Aurora', { exact: true })).toBeVisible();
+  await expect(card.getByText('Available', { exact: true })).toBeVisible();
+  await expect(card.getByText(/10:00–11:00/)).toBeVisible();
+
+  await card.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(card.getByText('Booked', { exact: true })).toBeVisible();
+  await expect(card.getByText('Confirmed', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Confirm', exact: true })).toHaveCount(0);
+  // The preview was from before booking; it is not shown as current once booked.
+  await expect(card.getByText('Available', { exact: true })).toHaveCount(0);
+  await card.getByRole('link', { name: 'View the booking' }).click();
+  await expect(page).toHaveURL(/\/bookings\/[0-9a-f-]{36}$/);
+  await expect(page.getByText('Assistant e2e').first()).toBeVisible();
+  await expect(page.getByText('Confirmed', { exact: true })).toBeVisible();
+
+  // ---- Drawer on a resource page: history reloads, the page goes as context, links are safe
+  await page.goto(`/book/${auroraId}`);
+  await page.getByRole('button', { name: 'Assistant' }).click();
+  const drawer = page.getByRole('complementary', { name: 'Assistant' });
+  await expect(drawer.getByText('Aurora seats 6 and is free then.')).toBeVisible();
+  await expect(
+    drawer.getByLabel('Booking proposal').getByText('Booked', { exact: true }),
+  ).toBeVisible();
+  await drawer.getByLabel('Message the assistant').fill('what about this one?');
+  await drawer.getByRole('button', { name: 'Send' }).click();
+  await expect(drawer.getByRole('link', { name: 'my bookings' })).toBeVisible();
+  await expect(drawer.getByRole('link', { name: 'this site' })).toHaveCount(0);
+  await expect(drawer.getByText('this site')).toBeVisible();
+  expect(sent[2]!.clientContext?.page).toEqual({ kind: 'resource', id: auroraId });
+
+  // ---- A refused message keeps its text and says when to try again
+  await drawer.getByLabel('Message the assistant').fill('one more');
+  await drawer.getByLabel('Message the assistant').press('Enter');
+  await expect(drawer.getByRole('alert')).toContainText('Try again in 9 minutes');
+  await expect(drawer.getByLabel('Message the assistant')).toHaveValue('one more');
+
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
   expect(errors).toEqual([]);
 });

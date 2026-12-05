@@ -47,11 +47,11 @@ export const useCatalogResources = (f: CatalogFilter) => {
     placeholderData: keepPreviousData,
   });
 };
-export const useCatalogResource = (id: string) =>
-  useQuery({
-    queryKey: ['catalog', 'resource', id],
-    queryFn: () => apiGet(`/resources/${id}`, CatalogResource),
-  });
+export const catalogResourceQuery = (id: string) => ({
+  queryKey: ['catalog', 'resource', id],
+  queryFn: () => apiGet(`/resources/${id}`, CatalogResource),
+});
+export const useCatalogResource = (id: string) => useQuery(catalogResourceQuery(id));
 
 // ------------------------------------------------------------------ M2
 import { useMutation, useQueryClient } from '@tanstack/react-query';
