@@ -219,5 +219,6 @@ COMMIT;
 ## 7. Migrations and seed
 
 - `prisma migrate dev` generates the base SQL. Constraints Prisma can't express (EXCLUDE, CHECKs, partial unique indexes, grants) are appended by hand in the same migration file, and each one has a test that proves it fires.
-- `seed.ts` creates a demo organisation, groups, users for each role, a resource of each booking mode, rules, budgets and sample bookings. It's idempotent.
+- `seed.ts` creates a demo organisation, groups, users for each role, a resource of each booking mode, rules and budgets. It's idempotent.
+- `seed-demo-company.ts` (`npm run db:seed:demo`, after `db:seed`) turns it into a fictional company with more groups, people, resources, budgets and a few weeks of bookings made through the booking service, so every rule and the ledger hold. Re-running it adds nothing that is already there.
 - An app DB role is separate from the migration role. The app role has no DDL rights and no UPDATE or DELETE on `budget_ledger` and `audit_log`.

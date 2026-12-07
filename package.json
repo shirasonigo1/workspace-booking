@@ -21,7 +21,8 @@
     "db:up": "docker compose up -d db",
     "db:migrate": "npm run db:migrate -w @wb/api",
     "db:deploy": "npm run db:deploy -w @wb/api",
-    "db:seed": "npm run db:seed -w @wb/api"
+    "db:seed": "npm run db:seed -w @wb/api",
+    "db:seed:demo": "npm run db:seed:demo -w @wb/api"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
