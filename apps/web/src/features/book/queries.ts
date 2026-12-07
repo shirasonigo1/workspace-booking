@@ -1,11 +1,15 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Availability,
+  AvailabilitySearchResponse,
+  BookingPreview,
   CatalogLocationList,
   CatalogResource,
   CatalogResourceList,
   CatalogResourceTypeList,
+  CreateBookingResponse,
 } from '@wb/shared';
-import { apiGet } from '@/lib/api';
+import { apiGet, apiPost } from '@/lib/api';
 
 export interface CatalogFilter {
   typeId?: string;
@@ -52,16 +56,6 @@ export const catalogResourceQuery = (id: string) => ({
   queryFn: () => apiGet(`/resources/${id}`, CatalogResource),
 });
 export const useCatalogResource = (id: string) => useQuery(catalogResourceQuery(id));
-
-// ------------------------------------------------------------------ M2
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  Availability,
-  AvailabilitySearchResponse,
-  BookingPreview,
-  CreateBookingResponse,
-} from '@wb/shared';
-import { apiPost } from '@/lib/api';
 
 export const useAvailability = (id: string, from: string, to: string, enabled = true) =>
   useQuery({

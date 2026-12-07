@@ -226,7 +226,7 @@ describe('opening hours across time zones and DST', () => {
   });
 });
 
-// ------------------------------------------------------------------ T3.2
+// ------------------------------------------------------------ approval rules
 const approval = (over: Partial<ApprovalRuleRow>): ApprovalRuleRow => ({
   id: '00000000-0000-7000-8000-0000000000a1',
   name: 'a',
